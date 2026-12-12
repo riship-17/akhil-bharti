@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import jwt from "jsonwebtoken";
-import { User } from "../models.js";
+import { Scanner, User } from "../models.js";
 
 const { JWT_SECRET } = process.env;
 const scrypt = promisify(crypto.scrypt);
@@ -50,6 +50,20 @@ export async function requireUser(req, res, next) {
     return res.status(401).json({ error: "Please log in again." });
   }
   req.user = user;
+  next();
+}
+
+// Gate workers scanning Bhojan Passes on the day. The session lasts a day, which covers the conference.
+// The code travels in the token, so giving a scanner a new code signs the old phone out (a lost phone).
+export const scannerToken = (s) => signToken({ role: "scanner", sub: String(s._id), code: s.code }, "24h");
+
+export async function requireScanner(req, res, next) {
+  const payload = verify(req, "scanner");
+  const scanner = payload && (await Scanner.findById(payload.sub).catch(() => null));
+  if (!scanner?.active || payload.code !== scanner.code) {
+    return res.status(401).json({ error: "This scanner is signed out. Enter your code again." });
+  }
+  req.scanner = scanner;
   next();
 }
 

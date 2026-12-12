@@ -204,6 +204,7 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .stat b { display: block; font-size: 26px; font-weight: 700; line-height: 1.2; }
 .stat span { color: var(--muted); font-size: 13.5px; }
 .stat.accent { border-top: 3px solid var(--amber); }
+.stats.four { grid-template-columns: repeat(4, 1fr); }
 .admin-hint { background: var(--amber-soft); color: #5c3d00; padding: 10px 14px; font-size: 14px; margin: 14px 0 0; }
 .broadcast { background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--accent); padding: 16px 20px; margin-top: 14px; }
 .broadcast h2 { font-family: var(--sans); font-size: 18px; margin: 0 0 4px; }
@@ -304,7 +305,7 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 900px) {
-  .stats { grid-template-columns: repeat(3, 1fr); }
+  .stats, .stats.four { grid-template-columns: repeat(3, 1fr); }
   .filters input { width: 100% !important; }
   .filters { width: 100%; }
 }
@@ -320,11 +321,69 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
   .qr-box { max-width: 300px; margin: 0 auto; width: 100%; }
   .upi-app { display: flex; }
   .form-actions .btn { flex: 1; }
-  .stats { grid-template-columns: 1fr 1fr; }
+  .stats, .stats.four { grid-template-columns: 1fr 1fr; }
   .contact-row { grid-template-columns: 1fr; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
   .kv div { grid-template-columns: 1fr; gap: 0; }
   .qr-settings { flex-direction: column; }
 }
+
+/* ---------- attendance (admin/Attendance.jsx): gate scans on the day ---------- */
+.turnout { margin-top: 14px; }
+.turnout-bar { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; }
+.turnout-bar span { display: block; height: 100%; background: var(--green); border-radius: 999px; transition: width .4s ease; }
+.turnout p { margin: 6px 0 0; }
+
+.panel-card { background: var(--card); border: 1px solid var(--line); padding: 16px 20px; margin-top: 14px; }
+.panel-card h2 { font-family: var(--sans); font-size: 18px; margin: 0 0 4px; }
+.panel-card .panel-row p { margin: 0; }
+
+.live-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); white-space: nowrap; }
+/* .filters input sets a 260px text-field width; the checkbox must opt out of it. */
+.live-toggle input { width: auto !important; padding: 0 !important; accent-color: var(--green); }
+
+.arrivals ol { display: flex; align-items: flex-end; gap: 10px; list-style: none; margin: 12px 0 0; padding: 0; height: 120px; }
+.arrivals li { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; flex: 1; max-width: 72px; height: 100%; }
+.arrivals li b { font-size: 14px; }
+.arrivals .bar { display: block; width: 100%; background: var(--accent-soft); border-top: 3px solid var(--accent); }
+.arrivals small { color: var(--muted); font-size: 12.5px; }
+
+.scanner-tally { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
+.scanner-tally li { border: 1px solid var(--line); background: var(--paper); padding: 6px 10px; min-width: 104px; }
+.scanner-tally li.off { opacity: .5; }
+.scanner-tally b { display: block; font-size: 20px; line-height: 1.2; }
+.scanner-tally span { display: block; font-size: 13px; color: var(--muted); }
+.scanner-tally code { font-size: 12.5px; background: none; padding: 0; color: var(--accent); letter-spacing: .06em; }
+
+.scanner-manage { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.scanner-manage .table-wrap { margin-top: 12px; }
+.scanner-manage > p { margin: 10px 0 0; }
+.scanner-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.scanner-add input { flex: 1; min-width: 200px; padding: 7px 10px; border: 1px solid var(--line-strong); background: var(--card); }
+
+/* ---------- demo (admin/Demo.jsx): rehearsing the gate scanning for the organisers ---------- */
+.demo-flag { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; background: var(--amber-soft); border-left: 4px solid var(--amber); color: #5c3d00; padding: 12px 16px; margin-bottom: 16px; }
+.demo-flag b { text-transform: uppercase; letter-spacing: .08em; font-size: 13px; white-space: nowrap; }
+.demo-flag span { flex: 1; min-width: 260px; font-size: 14px; }
+
+.demo-start p { margin: 6px 0 14px; max-width: 60ch; }
+.demo-script ol { margin: 10px 0 0; padding-left: 22px; }
+.demo-script li { margin-bottom: 7px; max-width: 80ch; }
+.demo-script > p { margin: 12px 0 0; }
+.demo-code { font-family: var(--mono); font-size: 20px; letter-spacing: .18em; background: var(--accent-soft); color: var(--accent); padding: 2px 10px; }
+
+.demo-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 16px 0 0; }
+.demo-heading { font-family: var(--sans); font-size: 20px; margin: 28px 0 2px; }
+.demo-sub { margin: 0 0 14px; max-width: 80ch; }
+
+.demo-passes { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 14px; list-style: none; margin: 0; padding: 0; }
+.demo-pass { background: var(--card); border: 1px solid var(--line); padding: 14px; text-align: center; }
+.demo-pass.in { border-color: var(--green); background: var(--green-soft); }
+.demo-pass.pending { border-left: 4px solid var(--red); }
+.demo-pass-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; text-align: left; margin-bottom: 10px; }
+.demo-pass-head b { display: block; line-height: 1.25; }
+.demo-pass img { display: block; margin: 0 auto; width: 100%; max-width: 200px; height: auto; background: #fff; }
+.demo-pass p { margin: 8px 0 0; }
+.chip.waiting { background: var(--line); color: var(--muted); }
 
 /* iPhone Safari zooms into any field with text smaller than 16px when it is tapped. */
 @media (max-width: 640px) {

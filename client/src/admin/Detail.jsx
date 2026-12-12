@@ -157,6 +157,22 @@ export default function Detail({ reg: r, call, token, onClose, onChanged }) {
     }
   }
 
+  // Check someone in at the desk, or take back a check-in made in error at the gate.
+  const checkIn = () => postAction("check-in", "check-in", "Checked in. They now count as having come.");
+  async function undoCheckIn() {
+    setBusy("check-in");
+    setMsg("");
+    try {
+      const res = await call(`/admin/registrations/${r._id}/check-in`, { method: "DELETE" });
+      onChanged(res.registration);
+      setMsg("Check-in removed.");
+    } catch (err) {
+      setMsg(err.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   const sendPass = () =>
     postAction("pass", "pass", ({ emailed, error }) =>
       emailed
@@ -304,6 +320,10 @@ export default function Detail({ reg: r, call, token, onClose, onChanged }) {
                   <span>Certificate (email)</span>
                   <b>{r.certificate?.emailedAt ? `Sent ${when(r.certificate.emailedAt)}` : "Not sent"}</b>
                 </div>
+                <div>
+                  <span>Came to the conference</span>
+                  <b>{r.checkIn?.at ? `${when(r.checkIn.at)} · ${r.checkIn.byName || "gate"}` : "Not scanned in"}</b>
+                </div>
               </div>
               {r.pass?.lastError && !r.pass?.emailedAt && <p className="muted small">Last pass email failed: {r.pass.lastError}</p>}
               {r.certificate?.lastError && !r.certificate?.emailedAt && <p className="muted small">Last certificate attempt failed: {r.certificate.lastError}</p>}
@@ -316,6 +336,10 @@ export default function Detail({ reg: r, call, token, onClose, onChanged }) {
                 {" · "}
                 <button className="link" onClick={() => postAction("certificate", "certificate", "Certificate emailed.")} disabled={!!busy}>
                   {busy === "certificate" ? "Sending…" : r.certificate?.emailedAt ? "Email certificate again" : "Email certificate"}
+                </button>
+                {" · "}
+                <button className="link" onClick={r.checkIn?.at ? undoCheckIn : checkIn} disabled={!!busy}>
+                  {busy === "check-in" ? "Saving…" : r.checkIn?.at ? "Undo check-in" : "Check in at the desk"}
                 </button>
               </p>
             </section>

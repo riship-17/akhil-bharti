@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 import {
   CADRES, FEE, MAX_DONATION, PAY_MODES, STATUSES, UPI, bankOf, designationText, labelOf, rupees, universityText,
 } from "../../../shared/constants.js";
-import { Payment, Registration, Settings, User } from "../models.js";
+import { Payment, Registration, Scanner, Settings, User, newScannerCode } from "../models.js";
 import { cleanUtr, validEmail, validateUtr } from "../../../shared/validate.js";
 import { deleteFile, saveFile, sendFile, uploader } from "../lib/files.js";
 import { mailEnabled, notify, sendCertificate, sendPass } from "../lib/mail.js";
@@ -14,6 +14,7 @@ import { certificateFilename, certificatePdf } from "../lib/certificate.js";
 import { newPassToken } from "../lib/pass.js";
 import { payeeOf, receiptFilename, receiptPdf } from "../lib/receipt.js";
 import { requireAdmin, signToken } from "../lib/auth.js";
+import { clearDemo, demoState, resetDemo } from "../lib/demo.js";
 import { xlsx } from "../lib/xlsx.js";
 import {
   COLUMNS, matchAll, matchRegistration, readStatement, releasePayment, savePayments, suggestionsFor, waitingFilter,
@@ -77,6 +78,7 @@ router.get("/stats", async (req, res) => {
       { $sort: { n: -1 } },
     ]),
   ]);
+  const arrived = await Registration.countDocuments({ "checkIn.at": { $ne: null } });
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0]));
   const verified = { amount: 0, donation: 0 };
   for (const x of byStatus) {
@@ -88,6 +90,7 @@ router.get("/stats", async (req, res) => {
     total: counts.pending + counts.verified + counts.rejected,
     collected: verified.amount,
     donations: verified.donation,
+    arrived,
     byDistrict: byDistrict.map((d) => ({ district: d._id, count: d.n })),
     mailEnabled,
   });
@@ -267,6 +270,25 @@ router.delete("/registrations/:id", async (req, res) => {
   await releasePayment(r);
   await r.deleteOne();
   res.json({ ok: true });
+});
+
+// Check a participant in by hand, from their registration (their pass couldn't be scanned at the gate).
+router.post("/registrations/:id/check-in", async (req, res) => {
+  const r = await findReg(req, res);
+  if (!r) return;
+  if (r.status !== "verified") return res.status(400).json({ error: "Only a verified registration can be checked in." });
+  if (r.checkIn?.at) return res.status(409).json({ error: `Already checked in at ${istTime(r.checkIn.at)} by ${r.checkIn.byName || "a gate worker"}.` });
+  r.set("checkIn", { at: new Date(), byName: "Organiser desk", mode: "manual" });
+  await r.save();
+  res.json({ registration: await Registration.findById(r._id) });
+});
+
+// Undo a check-in (the wrong pass was scanned, or someone was checked in twice under two registrations).
+router.delete("/registrations/:id/check-in", async (req, res) => {
+  const r = await findReg(req, res);
+  if (!r) return;
+  await Registration.updateOne({ _id: r._id }, { $unset: { checkIn: "" } });
+  res.json({ registration: await Registration.findById(r._id) });
 });
 
 // ---- Payment statements: upload, match UTRs to registrations, list and download (see lib/statement.js) ----
@@ -509,9 +531,173 @@ router.get("/export.csv", async (req, res) => {
     ["Received (statement)", (r) => r.received?.amount],
     ["Bhojan Pass emailed", (r) => istTime(r.pass?.emailedAt)],
     ["Certificate emailed", (r) => istTime(r.certificate?.emailedAt)],
+    ["Arrived at", (r) => istTime(r.checkIn?.at)],
+    ["Scanned by", (r) => r.checkIn?.byName],
     ["Admin Note", (r) => r.adminNote],
   ];
   sendCsv(res, "abrsm-registrations", cols, rows);
+});
+
+// ---- Attendance: who actually came, from the Bhojan Pass scans at the gate (see routes/scan.js) ----
+
+// Verified participants who haven't been scanned in yet.
+const notArrivedFilter = { status: "verified", "checkIn.at": null };
+const arrivedFilter = { "checkIn.at": { $ne: null } };
+
+function attendanceFilter({ view, district, q }) {
+  const filter = { ...(view === "not-arrived" ? notArrivedFilter : arrivedFilter) };
+  if (district) filter.district = String(district);
+  const term = String(q || "").trim();
+  if (term) {
+    const rx = new RegExp(escapeRegex(term), "i");
+    filter.$or = ["regNo", "fullName", "mobile", "district", "institution"].map((f) => ({ [f]: rx }));
+  }
+  return filter;
+}
+
+const ATTENDANCE_FIELDS = "regNo fullName mobile district cadre designation designationOther institution department checkIn";
+
+router.get("/attendance", async (req, res) => {
+  const limit = 50;
+  const page = Math.max(1, parseInt(req.query.page) || 1);
+  const filter = attendanceFilter(req.query);
+
+  const [verified, arrived, byScanner, byHour, byDistrict, items, total, demoActive] = await Promise.all([
+    Registration.countDocuments({ status: "verified" }),
+    Registration.countDocuments(arrivedFilter),
+    // Each gate worker's tally, so the organiser desk can see every scanner is working.
+    Registration.aggregate([
+      { $match: arrivedFilter },
+      { $group: { _id: { $ifNull: ["$checkIn.byName", "Unknown"] }, n: { $sum: 1 }, last: { $max: "$checkIn.at" } } },
+      { $sort: { n: -1 } },
+    ]),
+    // Arrivals per hour (India time), to see the rush at the gate.
+    Registration.aggregate([
+      { $match: arrivedFilter },
+      { $group: { _id: { $dateToString: { date: "$checkIn.at", format: "%Y-%m-%d %H", timezone: "Asia/Kolkata" } }, n: { $sum: 1 } } },
+      { $sort: { _id: 1 } },
+    ]),
+    Registration.aggregate([
+      { $match: { status: "verified" } },
+      { $group: { _id: "$district", registered: { $sum: 1 }, arrived: { $sum: { $cond: [{ $ne: ["$checkIn.at", null] }, 1, 0] } } } },
+      { $sort: { arrived: -1, _id: 1 } },
+    ]),
+    Registration.find(filter, ATTENDANCE_FIELDS)
+      .sort(req.query.view === "not-arrived" ? { fullName: 1 } : { "checkIn.at": -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Registration.countDocuments(filter),
+    // A demo left set up on the day is a trap: a worker could sign in with the demo code by mistake.
+    Scanner.exists({ demo: true }),
+  ]);
+
+  res.json({
+    summary: { verified, arrived, notArrived: Math.max(0, verified - arrived) },
+    demoActive: Boolean(demoActive),
+    byScanner: byScanner.map((x) => ({ name: x._id, count: x.n, lastAt: x.last })),
+    byHour: byHour.map((x) => ({ hour: x._id, count: x.n })),
+    byDistrict: byDistrict.map((d) => ({ district: d._id, registered: d.registered, arrived: d.arrived })),
+    items,
+    total,
+    page,
+    pages: Math.max(1, Math.ceil(total / limit)),
+  });
+});
+
+router.get("/attendance/export.csv", async (req, res) => {
+  const notArrived = req.query.view === "not-arrived";
+  const rows = await Registration.find(attendanceFilter(req.query), ATTENDANCE_FIELDS)
+    .sort(notArrived ? { fullName: 1 } : { "checkIn.at": 1 })
+    .lean();
+  const cols = [
+    ["Reg No", (r) => r.regNo],
+    ["Full Name", (r) => r.fullName],
+    ["Mobile", (r) => r.mobile],
+    ["District", (r) => r.district],
+    ["Cadre", (r) => labelOf(CADRES, r.cadre)],
+    ["Designation", (r) => designationText(r)],
+    ["College / Department", (r) => r.department || String(r.institution || "").split("\n")[0]],
+    ...(notArrived ? [] : [
+      ["Arrived at", (r) => istTime(r.checkIn?.at)],
+      ["Scanned by", (r) => r.checkIn?.byName],
+      ["How", (r) => (r.checkIn?.mode === "manual" ? "By hand" : "QR scan")],
+    ]),
+  ];
+  sendCsv(res, notArrived ? "abrsm-not-arrived" : "abrsm-attendance", cols, rows);
+});
+
+// ---- Scanner logins: one per gate worker, used to sign in to the scanning app at /scan ----
+
+async function scannerList() {
+  const [scanners, tallies] = await Promise.all([
+    // The demo login (lib/demo.js) is managed on the Demo page, not here.
+    Scanner.find({ demo: { $ne: true } }).sort({ createdAt: 1 }).lean(),
+    Registration.aggregate([
+      { $match: { "checkIn.by": { $ne: null } } },
+      { $group: { _id: "$checkIn.by", n: { $sum: 1 } } },
+    ]),
+  ]);
+  const counts = new Map(tallies.map((t) => [String(t._id), t.n]));
+  return scanners.map((x) => ({ ...x, count: counts.get(String(x._id)) || 0 }));
+}
+
+router.get("/scanners", async (req, res) => res.json({ items: await scannerList() }));
+
+// One worker by name, or several at once ({ count: 20 }) named "Gate 1", "Gate 2", … for the day.
+router.post("/scanners", async (req, res) => {
+  const { name, count, prefix } = req.body || {};
+  if (Number.isInteger(count)) {
+    if (count < 1 || count > 50) return res.status(400).json({ error: "Add between 1 and 50 scanners at a time." });
+    const base = String(prefix || "Gate").trim().slice(0, 40) || "Gate";
+    // Carry on from the highest "<base> N" already there, so adding twenty twice gives Gate 1-20 and then
+    // Gate 21-40, and neither the demo login (lib/demo.js) nor a worker added by name shifts the numbers.
+    const named = await Scanner.find({ demo: { $ne: true }, name: new RegExp(`^${escapeRegex(base)} \\d+$`) }, "name").lean();
+    const from = named.reduce((max, s) => Math.max(max, parseInt(s.name.slice(base.length), 10) || 0), 0);
+    for (let i = 1; i <= count; i++) {
+      await Scanner.create({ name: `${base} ${from + i}`, code: await newScannerCode() });
+    }
+    return res.json({ items: await scannerList() });
+  }
+  const label = String(name || "").trim().slice(0, 60);
+  if (!label) return res.status(400).json({ error: "Enter a name for this scanner, e.g. the worker's name or 'Gate 1'." });
+  await Scanner.create({ name: label, code: await newScannerCode() });
+  res.json({ items: await scannerList() });
+});
+
+router.patch("/scanners/:id", async (req, res) => {
+  const scanner = mongoose.isValidObjectId(req.params.id) ? await Scanner.findById(req.params.id) : null;
+  if (!scanner) return res.status(404).json({ error: "Not found." });
+  const { name, active, newCode } = req.body || {};
+  if (typeof name === "string" && name.trim()) scanner.name = name.trim().slice(0, 60);
+  if (typeof active === "boolean") scanner.active = active;
+  // A new code signs the old phone out, for a phone that is lost or a code that was shared too widely.
+  if (newCode === true) scanner.code = await newScannerCode();
+  await scanner.save();
+  res.json({ items: await scannerList() });
+});
+
+// The check-ins this scanner made keep the worker's name, so deleting a login doesn't change the attendance list.
+router.delete("/scanners/:id", async (req, res) => {
+  if (mongoose.isValidObjectId(req.params.id)) await Scanner.deleteOne({ _id: req.params.id });
+  res.json({ items: await scannerList() });
+});
+
+// ---- Demo: a rehearsal of the gate scanning, on made-up participants (see lib/demo.js) ----
+
+router.get("/demo", async (req, res) => res.json(await demoState()));
+
+// Lays out a fresh demo: eight sample participants, nobody scanned in yet, and the demo scanner login.
+// Running it again during a demo puts everybody back to "not arrived" so it can be shown over.
+router.post("/demo/reset", async (req, res) => {
+  await resetDemo();
+  res.json(await demoState());
+});
+
+// Clears the demo away once the organisers have seen it.
+router.delete("/demo", async (req, res) => {
+  await clearDemo();
+  res.json(await demoState());
 });
 
 const SETTINGS_FIELDS = ["upiId", "payeeName", "accountName", "bankName", "bankBranch", "accountNo", "ifsc"];

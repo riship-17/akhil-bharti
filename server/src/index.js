@@ -23,6 +23,7 @@ for (const key of ["MONGODB_URI", "ADMIN_PASSWORD", "JWT_SECRET"]) {
 const { default: publicRoutes } = await import("./routes/public.js");
 const { default: adminRoutes } = await import("./routes/admin.js");
 const { default: accountRoutes } = await import("./routes/account.js");
+const { default: scanRoutes } = await import("./routes/scan.js");
 
 const app = express();
 app.set("trust proxy", 1);
@@ -35,6 +36,7 @@ app.use(express.json({ limit: "100kb" }));
 
 app.use("/api/admin", adminRoutes);
 app.use("/api", accountRoutes);
+app.use("/api", scanRoutes);
 app.use("/api", publicRoutes);
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found." }));
 
