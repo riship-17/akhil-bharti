@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { CADRES, DESIGNATIONS, DISTRICTS, FEE, STATUSES, UNIVERSITIES, UPI } from "../../shared/constants.js";
 
@@ -77,6 +78,20 @@ const registrationSchema = new mongoose.Schema(
       lastError: String,
     },
 
+    // Entry scan on the day of the conference. The Bhojan Pass is also the entry pass: the first time a gate
+    // worker scans it (see routes/scan.js) this is set, and from then on the participant counts as "came".
+    // Scanning the same pass again doesn't change it; the worker is told it was already used.
+    checkIn: {
+      at: Date,
+      // Who scanned it. The worker's name is copied in as well, so the attendance list still reads the same
+      // after a scanner login is renamed or removed.
+      by: { type: mongoose.Schema.Types.ObjectId, ref: "Scanner" },
+      byName: String,
+      // "qr" when the pass QR code was scanned, "manual" when the worker found the participant by name or
+      // registration number because the QR code couldn't be read.
+      mode: { type: String, enum: ["qr", "manual"], default: "qr" },
+    },
+
     status: { type: String, enum: STATUSES, default: "pending", index: true },
     adminNote: String,
     reviewedAt: Date,
@@ -84,7 +99,71 @@ const registrationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// The attendance list is read by check-in time, and counted per gate worker.
+registrationSchema.index({ "checkIn.at": -1 });
+registrationSchema.index({ "checkIn.by": 1 });
+
 export const Registration = mongoose.model("Registration", registrationSchema);
+
+// One gate worker's login for the scanning app at /scan. Admins add one per worker (about twenty on the day)
+// in the organiser panel, and read the code out to them; there is no password.
+const scannerSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    // Typed in on a phone, so it is short and uses characters that can't be misheard or misread.
+    code: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    // Turned off at the end of the day (or if a phone is lost) without losing who scanned what.
+    active: { type: Boolean, default: true },
+    lastSeenAt: Date,
+    // A practice login for showing the system to the organisers: its scans go to the demo participants
+    // below, never to real registrations, and it is kept out of the real scanner list and tallies.
+    demo: { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
+
+export const Scanner = mongoose.model("Scanner", scannerSchema);
+
+// No O/0 or I/1, so a code can be read out over the phone without confusion.
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export async function newScannerCode() {
+  for (let tries = 0; tries < 20; tries++) {
+    const code = Array.from(crypto.randomBytes(6), (b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
+    // "DEMO…" belongs to the fixed demo login (lib/demo.js), so a real worker is never given it.
+    if (code.startsWith("DEMO")) continue;
+    if (!(await Scanner.exists({ code }))) return code;
+  }
+  throw new Error("Could not generate a scanner code.");
+}
+
+// Made-up participants for the demo (see lib/demo.js), kept in their own collection so a demo can never
+// change a real registration or be counted in the real attendance. They carry only what the gate needs.
+const demoRegistrationSchema = new mongoose.Schema(
+  {
+    regNo: { type: String, required: true, unique: true },
+    fullName: { type: String, required: true },
+    cadre: String,
+    district: String,
+    designation: String,
+    designationOther: String,
+    institution: String,
+    department: String,
+    mobile: String,
+    // Always "verified" except for the one sample used to show a pass being refused.
+    status: { type: String, enum: STATUSES, default: "verified" },
+    pass: { token: { type: String, unique: true, sparse: true }, issuedAt: Date },
+    checkIn: {
+      at: Date,
+      by: { type: mongoose.Schema.Types.ObjectId, ref: "Scanner" },
+      byName: String,
+      mode: { type: String, enum: ["qr", "manual"], default: "qr" },
+    },
+  },
+  { timestamps: true }
+);
+
+export const DemoRegistration = mongoose.model("DemoRegistration", demoRegistrationSchema);
 
 // One credit from an uploaded PhonePe statement. Uploading overlapping statements is fine: rows are kept by UTR.
 const paymentSchema = new mongoose.Schema(

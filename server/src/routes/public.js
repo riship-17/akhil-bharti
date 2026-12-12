@@ -1,7 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { FEE, UPI, bankOf, designationText } from "../../../shared/constants.js";
-import { Registration, Settings } from "../models.js";
+import { DemoRegistration, Registration, Settings } from "../models.js";
 import { sendFile } from "../lib/files.js";
 import { mailEnabled } from "../lib/mail.js";
 import { certificateFilename, certificatePdf } from "../lib/certificate.js";
@@ -37,8 +37,16 @@ router.get("/qr", async (req, res) => {
 const passLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, message: { error: "Too many attempts. Please wait a few minutes and try again." } });
 const findByPass = (token) => (typeof token === "string" && token.length < 40 ? Registration.findOne({ "pass.token": token }) : null);
 
+// Demo passes (lib/demo.js) open the same page, marked DEMO, so the gate can be shown end to end before
+// the conference: the pass on one phone, the scanning app on another. Real passes are looked up first.
+async function findAnyPass(token) {
+  const real = await findByPass(token);
+  if (real) return real;
+  return typeof token === "string" && token.length < 40 ? DemoRegistration.findOne({ "pass.token": token }) : null;
+}
+
 router.get("/pass/:token", passLimit, async (req, res) => {
-  const r = await findByPass(req.params.token);
+  const r = await findAnyPass(req.params.token);
   if (!r?.pass?.issuedAt) return res.status(404).json({ error: "This Bhojan Pass link is not valid." });
   res.json({
     regNo: r.regNo,
@@ -47,11 +55,12 @@ router.get("/pass/:token", passLimit, async (req, res) => {
     district: r.district,
     cadre: r.cadre,
     valid: r.status === "verified",
+    demo: r.constructor.modelName === "DemoRegistration" || undefined,
   });
 });
 
 router.get("/pass/:token/qr.png", passLimit, async (req, res) => {
-  const r = await findByPass(req.params.token);
+  const r = await findAnyPass(req.params.token);
   if (!r?.pass?.issuedAt) return res.status(404).end();
   res.set({ "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" });
   res.send(await passQrPng(r.pass.token, `${req.protocol}://${req.get("host")}`));

@@ -45,6 +45,12 @@ export function BhojanPassCard({ pass, token }) {
   return (
     <div className="relative overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-outline-variant print:shadow-none">
       <div className="h-2 bg-gradient-to-r from-primary via-secondary to-primary-container" />
+      {/* A sample pass from the organisers' demo, never a real one (see server/src/lib/demo.js). */}
+      {pass.demo && (
+        <p className="bg-[#8a5000] px-5 py-1.5 text-center text-[13px] font-bold tracking-wide text-white">
+          DEMO PASS · FOR SHOWING THE SYSTEM, NOT VALID FOR ENTRY
+        </p>
+      )}
       <div className="flex items-center justify-between gap-3 border-b border-dashed border-outline-variant px-5 py-4">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary-fixed text-primary">

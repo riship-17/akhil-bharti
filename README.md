@@ -62,7 +62,7 @@ Two ways, both from **Registrations**:
 - **One at a time:** open a verified registration and click **Send Bhojan Pass** (or **Email pass again**).
 - **Broadcast:** the *Bhojan Pass* panel at the top shows how many verified participants have been emailed. **Broadcast to N** emails everyone verified who hasn't received it yet, within the daily email limit (see *Daily email limit* below); you can leave the page while it runs. Failed sends are listed and retried by broadcasting again, which never re-sends to people who already got theirs.
 
-The table's *Bhojan Pass* column shows who has been emailed. Without email set up, **Send Bhojan Pass** still puts the pass in the participant's account (the broadcast needs email). A pass link or QR only works once the pass has been sent, and shows **NOT VALID** if the registration is later moved out of *verified*.
+The table's *Bhojan Pass* column shows who has been emailed. Without email set up, **Send Bhojan Pass** still puts the pass in the participant's account (the broadcast needs email). A pass link or QR only works once the pass has been sent, and shows **NOT VALID** if the registration is later moved out of *verified*. The same QR code is what the gate workers scan on the day (see *On the day* below).
 
 ## Email with Resend (optional)
 
@@ -80,6 +80,74 @@ Set `RESEND_API_KEY` in `server/.env` (Resend → API Keys). The site then email
 **Payment & settings → Email sending limit** sets the most emails the site sends in any 24 hours (default 300). Bhojan Pass broadcasts and certificates go out in phases: they send until the limit is reached, pause, and carry on by themselves once room frees up in the rolling 24 hours (also after a server restart). The panels show progress, emails used in the last 24 hours, when sending resumes, and a *Stop sending* link. Single emails (one pass, a password reset, a rejection) always go out and count towards the limit, so keep it within your Resend plan: the free plan allows 100 emails a day and 3,000 a month; Pro has no daily limit.
 
 Without email set up, the app still works, but nothing is emailed: passes only appear in participants' accounts, and *Forgot password* asks people to call the organisers.
+
+## On the day: scanning people in at the gate
+
+The Bhojan Pass is also the entry pass. Workers at the entrance scan each participant's QR code on their own
+phone, and the organiser panel counts how many people actually came.
+
+**Before the day — give each worker a code.** Go to **Attendance → Manage scanners**. Add one scanner per
+worker, by name (*Rakesh*, *Gate 1*, …), or click **Add 20 at once** to create twenty in one go. Each gets a
+six-character code. Read the code out to the worker; nothing else is needed.
+
+**On the day — the workers.** Each worker opens `https://<your site>/scan` on their own phone, types their
+code once (the phone remembers it), and allows the camera. They point the camera at the pass — on a printout
+or on the participant's phone — and get a full-screen answer:
+
+| Screen | What it means |
+| --- | --- |
+| **ALLOW** (green) | Confirmed participant, first scan. They are now counted as having come. |
+| **ALREADY SCANNED** (amber) | This pass was used before: it shows when, and which worker scanned it. |
+| **NOT CONFIRMED** (red) | The registration isn't verified. Send them to the organiser desk. |
+| **NOT RECOGNISED** (grey) | Some other QR code, not a pass for this conference. |
+
+The screen clears by itself, so there is nothing to tap between people. **Undo — wrong person** takes back a
+scan the worker made in the last ten minutes. If a pass can't be scanned (a torn printout, a flat battery),
+**Find by name or reg. no.** looks the participant up and checks them in by hand. The header keeps a running
+count of everyone scanned in and of that worker's own scans.
+
+Two workers scanning the same pass at the same moment can't double-count it: exactly one gets **ALLOW** and
+the other is told it was already scanned.
+
+**On the day — the organiser desk.** The **Attendance** page shows how many of the confirmed participants
+have come, how many are still to arrive, the turnout, and each worker's tally (so you can see at a glance if
+a scanner has stopped working). It refreshes itself every twenty seconds. There are also arrivals per hour,
+turnout per district, the full list of who came and when with the worker who scanned them, the list of who
+hasn't arrived, and **Export CSV** for both. The desk can check someone in by hand or undo a check-in from
+here, or from a registration in **Registrations**.
+
+Codes can be changed or turned off at any time: **New code** signs that worker's phone out (for a lost
+phone), **Turn off** blocks the login, and deleting a login keeps the check-ins it already made. Turning
+every scanner off at the end of the day closes the scanning app for good.
+
+The camera needs HTTPS, which the live site has. On `http://localhost` it also works for testing; over plain
+HTTP to another machine the browser blocks the camera, and only **Find by name** will work.
+
+### Showing the organisers a demo first
+
+**Demo** in the organiser panel's top menu runs a full rehearsal of the gate on made-up people, so
+you can show the organisers how the day will work before anybody has registered.
+
+Click **Set up the demo**. It creates eight sample participants — numbered `DEMO-0001` and up — with working
+Bhojan Passes, and one practice scanner login with the code **DEMO24**. The page then shows a short script to
+read out, a live board, and the eight passes as large QR codes.
+
+Put the page on a screen or projector, have everyone open `/scan` on their own phones and sign in with
+`DEMO24`, and let them scan the codes off the screen. The board updates every three seconds, so the room
+watches the count go up as people scan. Scanning the same pass twice shows the amber *already scanned*
+screen; `DEMO-0008` is left unconfirmed on purpose, so you can show a pass being turned away. **Reset** puts
+everybody back to *not arrived* so you can run it again for the next group.
+
+The demo is the real app and the real code — only the data is made up. It cannot touch anything real: the
+sample participants live in their own collection, the demo scanner can only scan them (a real pass reads as
+*not recognised*), demo scans never appear in the real attendance count, and the demo login is kept out of
+the scanner list on the Attendance page. Demo passes open the normal pass page with a **DEMO PASS — NOT
+VALID FOR ENTRY** band across the top, and the scanning app shows a **DEMO** band while signed in with the
+demo code.
+
+**Click “Finish and clear the demo” when you're done**, and certainly before the conference. While a demo is
+set up, the Attendance page shows a reminder — it's there so that no worker signs in with `DEMO24` by mistake
+on the day and scans real participants into nothing.
 
 ## Certificates
 

@@ -10,6 +10,7 @@ import Register from "./pages/Register.jsx";
 import Account from "./pages/Account.jsx";
 import { Forgot, Login, Reset, Signup } from "./pages/Auth.jsx";
 import Pass from "./pages/Pass.jsx";
+import Scan from "./pages/Scan.jsx";
 import Admin from "./admin/Admin.jsx";
 import "./app.css";
 
@@ -35,6 +36,8 @@ function App() {
               <Route path="status" element={<Navigate to="/account" replace />} />
               <Route path="pass/:token" element={<Pass />} />
             </Route>
+            {/* The gate workers' scanning app, outside the public layout: full screen on a phone. */}
+            <Route path="scan" element={<Scan />} />
             <Route path="admin/*" element={<Admin />} />
             <Route path="*" element={<Layout />}>
               <Route path="*" element={<NotFound />} />
