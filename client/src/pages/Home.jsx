@@ -73,6 +73,42 @@ export default function Home() {
         </div>
       </div>
 
+      {/* The organisers' official notice, with the programme schedule. The artwork is square, so it is
+          capped well below the page width; it is served as WebP (client/public) with a JPEG fallback,
+          which takes a 1.4 MB PNG down to 73 KB on a phone. The schedule is in the alt text too, so it
+          is still reachable by a screen reader and by anyone the image doesn't load for. */}
+      <section className="mx-auto w-full max-w-7xl px-4 pt-6 lg:px-10">
+        <a
+          href="/conference-poster-1600.webp"
+          target="_blank"
+          rel="noopener"
+          title="Open the full-size notice"
+          className="mx-auto block w-full max-w-[560px] overflow-hidden rounded-2xl shadow-lg ring-1 ring-outline-variant transition hover:shadow-xl"
+        >
+          <picture>
+            <source
+              type="image/webp"
+              srcSet="/conference-poster-800.webp 800w, /conference-poster-1600.webp 1600w"
+              sizes="(min-width: 640px) 560px, 100vw"
+            />
+            <img
+              src="/conference-poster.jpg"
+              width="1600"
+              height="1600"
+              fetchPriority="high"
+              className="block h-auto w-full"
+              alt={
+                "ગુજરાત રાજ્ય સંમેલન-2026, Akhil Bharatiya Rashtriya Shaikshik Mahasangh, Gujarat (Higher Education). " +
+                `${EVENT.dateEn}, ${SITE.venue}, ${SITE.venueLine}. ` +
+                "Programme: 08:30–09:45 registration and refreshments; 10:15–11:45 first session (lecture); " +
+                "12:15–02:00 second session (inaugural); 02:00–03:00 lunch; 03:15–04:30 third session (academic); " +
+                "04:30 refreshments and close."
+              }
+            />
+          </picture>
+        </a>
+      </section>
+
       {/* Hero */}
       <section className="mx-auto w-full max-w-7xl px-4 py-10 lg:px-10">
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
