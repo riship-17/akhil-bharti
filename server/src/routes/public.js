@@ -111,6 +111,18 @@ const qrLimit = rateLimit({
 // Participants write their mobile number with spaces, +91, or a leading 0.
 const cleanMobile = (value) => String(value || "").replace(/\D/g, "").slice(-10);
 
+// And they write their registration number every way it can be written: "ABRSM26-0001", "ABRSM26-001",
+// "abrsm26-1", "0001", "1". Only the number at the end identifies the registration, so that is what is
+// taken and padded back to the four digits the stored numbers use. Returns null when there is no number
+// in what they typed at all.
+function regNoDigits(value) {
+  const text = String(value || "").trim();
+  // After the last dash when there is one, so the "26" in the prefix is never mistaken for the number.
+  const tail = text.includes("-") ? text.slice(text.lastIndexOf("-") + 1) : text;
+  const digits = tail.replace(/\D/g, "");
+  return digits ? digits.replace(/^0+/, "").padStart(4, "0") : null;
+}
+
 // Gives a confirmed registration a pass if it does not have one yet, so its QR code can be shown and
 // will scan at the gate. Mirrors what an organiser sending the pass by email does.
 async function issuePass(r) {
@@ -120,15 +132,22 @@ async function issuePass(r) {
 }
 
 router.post("/my-qr", qrLimit, async (req, res) => {
-  const regNo = String(req.body?.regNo || "").trim().toUpperCase().replace(/\s+/g, "");
+  const digits = regNoDigits(req.body?.regNo);
   const mobile = cleanMobile(req.body?.mobile);
-  if (!regNo || mobile.length !== 10) {
+  if (!digits || mobile.length !== 10) {
     return res.status(400).json({ error: "Enter your registration number and the 10-digit mobile number you registered with." });
   }
-  // Matched on both, so a guessed registration number alone is not enough.
-  const r = await Registration.findOne({ regNo, mobile: new RegExp(`${mobile}$`) });
+  // Matched on the number at the end, so any way of writing the prefix finds the same registration.
+  // Both digits and mobile are stripped to digits above, so neither can carry anything into the regex.
+  const byNumber = await Registration.findOne({ regNo: new RegExp(`-${digits}$`) });
+  if (!byNumber) {
+    return res.status(404).json({ error: `No registration has the number ${digits}. Check the number on your confirmation, or ask at the registration counter.` });
+  }
+  // Telling them which of the two is wrong is worth far more at a counter than the little it gives away:
+  // the registration numbers run in order and are on every pass, so it is the mobile that is the secret.
+  const r = cleanMobile(byNumber.mobile) === mobile ? byNumber : null;
   if (!r) {
-    return res.status(404).json({ error: "No registration matches that number and mobile. Check both, or call the registration desk." });
+    return res.status(404).json({ error: "That mobile number does not match this registration. Use the number you registered with, or ask at the registration counter." });
   }
   if (r.status !== "verified") {
     return res.status(400).json({

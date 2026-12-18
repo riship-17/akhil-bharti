@@ -80,7 +80,8 @@ export default function MyQr() {
               </p>
 
               <form onSubmit={submit} className="space-y-5">
-                <Field id="regNo" label="Registration number" sub="રજિસ્ટ્રેશન નંબર" required>
+                <Field id="regNo" label="Registration number" sub="રજિસ્ટ્રેશન નંબર" required
+                  hint="Just the number is enough — 1, 001 and ABRSM26-0001 all work.">
                   <input id="regNo" autoFocus autoCapitalize="characters" placeholder="ABRSM26-0123"
                     value={regNo} onChange={(e) => setRegNo(e.target.value)} className={inputClass(false)} />
                 </Field>
