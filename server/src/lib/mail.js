@@ -34,7 +34,9 @@ async function sendBrevo(message, attempt = 1) {
       htmlContent: html,
       // Brevo takes base64 under `attachment`, and has no Content-ID field: every file is a download,
       // never an inline image. Anything shown inside the email has to be a hosted URL instead.
-      attachment: attachments?.map(({ filename, content }) => ({ name: filename, content })),
+      // An empty array is not the same as no array here: Brevo answers "attachment is missing" and
+      // refuses the email, so a message with no files has to leave the field out altogether.
+      attachment: attachments?.length ? attachments.map(({ filename, content }) => ({ name: filename, content })) : undefined,
     }),
     signal: AbortSignal.timeout(30000),
   });

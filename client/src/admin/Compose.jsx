@@ -93,10 +93,38 @@ export default function Compose({ call, token }) {
 
 function StatusText({ c }) {
   if (c.status === "draft") return <span className="muted">Draft</span>;
-  if (c.status === "sent") return <>Sent to {c.sent}{c.failed > 0 && <>, {c.failed} failed</>}</>;
-  if (c.status === "stopped") return <>Stopped after {c.sent}</>;
-  if (c.status === "paused") return <>Paused — {c.sent} of {c.total} sent{c.waitingUntil && <>, resumes {at(c.waitingUntil)}</>}</>;
-  return <>Sending — {c.sent} of {c.total}</>;
+  const failed = c.failed > 0 ? <>, <span className="bad">{c.failed} failed</span></> : null;
+  if (c.status === "sent") return <>{c.sent} sent{failed}</>;
+  if (c.status === "stopped") return <>Stopped · {c.sent} sent, {c.pending} remaining{failed}</>;
+  if (c.status === "paused") {
+    return <>Paused · {c.sent} sent, {c.pending} remaining{failed}{c.waitingUntil && <> — resumes {at(c.waitingUntil)}</>}</>;
+  }
+  return <>Sending · {c.sent} sent, {c.pending} remaining{failed}</>;
+}
+
+// How far a send has got. The three numbers are what an organiser watching a broadcast wants: how many
+// are in, how many bounced, and how many are still to go. `pending` comes from the server rather than
+// being worked out here, so it always agrees with what the queue will actually do next.
+function SendProgress({ c }) {
+  const done = c.sent + c.failed;
+  const pct = c.total ? Math.round((done / c.total) * 100) : 0;
+  return (
+    <>
+      <div className="send-bar" role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={c.total}
+        aria-label={`${done} of ${c.total} processed`}>
+        <span style={{ width: `${pct}%` }} />
+      </div>
+      <p className="send-figures">
+        <span><b>{c.sent}</b> sent</span>
+        <span className={c.failed ? "bad" : "muted"}><b>{c.failed}</b> failed</span>
+        <span><b>{c.pending}</b> remaining</span>
+        <span className="muted">{pct}% of {c.total}</span>
+      </p>
+      {c.failed > 0 && c.status !== "sending" && (
+        <p className="muted small">Pressing send again tries the {c.failed} that failed; everyone already sent is skipped.</p>
+      )}
+    </>
+  );
 }
 
 function Editor({ id, call, token, onClose }) {
@@ -225,7 +253,13 @@ function Editor({ id, call, token, onClose }) {
       {locked && (
         <section className="panel">
           <h2>Progress</h2>
-          <p><b>{c.sent}</b> of <b>{c.total}</b> sent{c.failed > 0 && <>, <b>{c.failed}</b> failed</>}.</p>
+          <SendProgress c={c} />
+          {c.quota && (
+            <p className="muted small">
+              Emails in the last 24 hours: <b>{c.quota.used}</b> of the daily limit of <b>{c.quota.limit}</b>
+              {c.quota.left === 0 && " — the limit is used up"} (change it under Payment &amp; settings).
+            </p>
+          )}
           {c.status === "paused" && (
             <p className="muted small">
               Paused for the daily limit{c.waitingUntil && <> — carries on by itself {at(c.waitingUntil)}</>}.

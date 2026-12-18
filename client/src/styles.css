@@ -397,3 +397,11 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .recipient:last-child { border-bottom: 0; }
 .recipient:hover { background: var(--bg); }
 .recipient input { width: auto; margin: 0; }
+
+/* Committee email: how far a send has got. */
+.bad { color: #a4000f; }
+.send-bar { display: block; height: 10px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 4px 0 12px; }
+.send-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.4s ease; }
+.send-figures { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0 0 6px; font-size: 15px; }
+.send-figures b { font-size: 17px; }
+.send-figures .bad b { color: #a4000f; }
