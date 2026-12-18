@@ -64,3 +64,11 @@ createRoot(document.getElementById("root")).render(
     <App />
   </StrictMode>
 );
+
+// Caches the app shell so the gate-scanning page still loads when the venue wifi does not (public/sw.js).
+// Registered after load so it never competes with the first render for bandwidth.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}

@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { EVENT } from "../../../shared/constants.js";
 import { api, store } from "../api.js";
 import { feedback, useQrScanner } from "../scanner.js";
+import {
+  enqueue, findInRoster, hashToken, markArrived, passTokenOf, queueDepth, rosterInfo, saveRoster,
+  searchRoster, syncQueue, unqueueFor,
+} from "../scanQueue.js";
 import { Icon } from "../components/ui.jsx";
 
 // The gate scanning app, used by the workers at the entrance on the day of the conference.
@@ -21,6 +25,41 @@ export default function Scan() {
     return <SignIn onSignIn={(s) => { store.set(TOKEN_KEY, s); setSession(s); }} />;
   }
   return <Gate session={session} signOut={signOut} />;
+}
+
+// ---- Working offline ----
+//
+// A scan is answered from the copy of the roster on the phone, then queued and sent (scanQueue.js).
+// That is what keeps the queue at the gate moving when the venue wifi is saturated: the worker sees the
+// participant's name at once instead of waiting on a round trip that may take seconds or time out.
+
+// A roster row in the same shape as the server's `brief`, so the result card needs no special case.
+const fromRoster = (row) => ({
+  regNo: row.regNo,
+  fullName: row.fullName,
+  designation: row.designation,
+  district: row.district,
+  institution: row.institution,
+  status: "verified",
+  checkIn: row.arrivedAt ? { at: row.arrivedAt, byName: row.arrivedBy, mode: "qr" } : null,
+});
+
+// What this phone can decide on its own. `null` means it cannot: the pass is not in its roster, which
+// is not the same as the pass being invalid — the roster may simply predate that registration.
+async function decideLocally({ raw, regNo }, byName) {
+  let h = null;
+  if (raw) {
+    const token = passTokenOf(raw);
+    if (!token) return { result: "unknown" };
+    h = await hashToken(token);
+  }
+  const row = await findInRoster(h ? { h } : { regNo });
+  if (!row) return null;
+  if (raw && !row.issued) return { result: "no-pass", participant: fromRoster(row) };
+  if (row.arrivedAt) return { result: "already", participant: fromRoster(row) };
+  // Recorded on the phone straight away, so scanning the same pass twice here is caught with no network.
+  await markArrived(row.h, { at: new Date().toISOString(), byName });
+  return { result: "ok", participant: { ...fromRoster(row), checkIn: null }, local: true, h: row.h };
 }
 
 // ---- Sign in with the worker's code ----
@@ -101,6 +140,10 @@ function Gate({ session, signOut }) {
   const [finder, setFinder] = useState(false);
   const busyRef = useRef(false);
   const timerRef = useRef(null);
+  const syncingRef = useRef(false);
+  const [depth, setDepth] = useState(0);        // scans waiting to be sent
+  const [offline, setOffline] = useState(false);
+  const [roster, setRoster] = useState(null);   // { at, count }
 
   const call = useCallback(
     async (path, opts = {}) => {
@@ -127,35 +170,98 @@ function Gate({ session, signOut }) {
     timerRef.current = setTimeout(() => setResult(null), (RESULTS[r.result] || RESULTS.error).hold);
   }, []);
 
+  // Sends whatever is waiting. Safe to call at any time: it does nothing when the queue is empty, and a
+  // failure leaves the queue untouched for the next attempt.
+  const sync = useCallback(async () => {
+    if (syncingRef.current) return;
+    syncingRef.current = true;
+    try {
+      const out = await syncQueue((scans) => call("/scan/sync", { method: "POST", body: { scans } }));
+      if (out.counts) setCounts(out.counts);
+      setDepth(await queueDepth());
+      setOffline(false);
+    } catch {
+      setOffline(true);
+    } finally {
+      syncingRef.current = false;
+    }
+  }, [call]);
+
   const submit = useCallback(
     async (body) => {
       if (busyRef.current) return;
       busyRef.current = true;
       try {
-        const d = await call("/scan/check-in", { method: "POST", body });
-        if (d.counts) setCounts(d.counts);
-        show(d);
+        const local = await decideLocally(body, session.name);
+        if (local) {
+          // Answered from the phone, so the worker is not kept waiting on the network.
+          show(local);
+          if (local.result === "ok") {
+            await enqueue({ ...body, h: local.h });
+            setDepth(await queueDepth());
+            sync();
+          }
+        } else {
+          // Not in this phone's roster: only the server can say, so this one does wait.
+          const d = await call("/scan/check-in", { method: "POST", body });
+          if (d.counts) setCounts(d.counts);
+          setOffline(false);
+          show(d);
+        }
       } catch (err) {
-        show({ result: "error", error: err.message });
+        setOffline(true);
+        show({ result: "error", error: `${err.message} This pass is not in the list on this phone, so the desk has to check it.` });
       } finally {
         busyRef.current = false;
       }
     },
-    [call, show]
+    [call, show, sync, session.name]
   );
 
   const onResult = useCallback((raw) => submit({ raw }), [submit]);
   const { videoRef, state, error, forget } = useQrScanner({ onResult, paused: Boolean(result) || finder });
 
   useEffect(() => {
-    call("/scan/me").then((d) => setCounts(d.counts)).catch(() => {});
+    call("/scan/me").then((d) => { setCounts(d.counts); setOffline(false); }).catch(() => setOffline(true));
   }, [call]);
 
-  // Keeps the running totals fresh while the page sits open at the gate.
+  // Takes a copy of the confirmed participants so scans can be answered without the network. Refreshed
+  // on every sign-in, and again if it is more than a few hours old, so late registrations are included.
   useEffect(() => {
-    const t = setInterval(() => call("/scan/me").then((d) => setCounts(d.counts)).catch(() => {}), 60000);
-    return () => clearInterval(t);
+    let cancelled = false;
+    (async () => {
+      const have = await rosterInfo();
+      if (!cancelled) setRoster(have);
+      const stale = !have.at || Date.now() - new Date(have.at).getTime() > 4 * 60 * 60 * 1000;
+      if (!stale) return;
+      try {
+        const d = await call("/scan/roster");
+        await saveRoster(d.items, d.at);
+        if (!cancelled) setRoster(await rosterInfo());
+      } catch {
+        // No network: whatever copy is already on the phone carries on being used.
+      }
+    })();
+    return () => { cancelled = true; };
   }, [call]);
+
+  // Keeps the running totals fresh, and pushes anything still waiting, while the page sits at the gate.
+  useEffect(() => {
+    const t = setInterval(() => {
+      call("/scan/me").then((d) => { setCounts(d.counts); setOffline(false); }).catch(() => setOffline(true));
+      sync();
+    }, 60000);
+    return () => clearInterval(t);
+  }, [call, sync]);
+
+  // The moment the phone sees a network again, send what is waiting rather than waiting for the timer.
+  useEffect(() => {
+    const onOnline = () => sync();
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", () => setOffline(true));
+    queueDepth().then(setDepth).catch(() => {});
+    return () => window.removeEventListener("online", onOnline);
+  }, [sync]);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
@@ -166,6 +272,14 @@ function Gate({ session, signOut }) {
       forget();
       clear();
     } catch (err) {
+      // The server could not be reached: if the scan is still sitting in the queue it never counted,
+      // so taking it out of the queue is the whole undo.
+      if (await unqueueFor({ regNo })) {
+        setDepth(await queueDepth());
+        forget();
+        clear();
+        return;
+      }
       show({ result: "error", error: err.message });
     }
   }
@@ -185,6 +299,7 @@ function Gate({ session, signOut }) {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3">
+          <QueueState depth={depth} offline={offline} roster={roster} onSync={sync} />
           <Tally counts={counts} />
           <button type="button" onClick={signOut} className="rounded-lg px-2 py-1 text-[13px] font-semibold text-white/60 underline">
             Sign out
@@ -214,6 +329,26 @@ function Gate({ session, signOut }) {
 
       {finder && <Finder call={call} onClose={() => setFinder(false)} onPick={(regNo) => { setFinder(false); submit({ regNo }); }} />}
     </div>
+  );
+}
+
+// What is still only on this phone: scans not yet sent, and whether the network is answering. A worker
+// can see the queue drain, and knows to keep the app open until it reaches zero before signing out.
+function QueueState({ depth, offline, roster, onSync }) {
+  if (!depth && !offline) return null;
+  const title = depth
+    ? `${depth} scan${depth === 1 ? "" : "s"} still to send${roster?.count ? ` · ${roster.count} passes held on this phone` : ""}`
+    : "No connection — scans are being saved on this phone";
+  return (
+    <button
+      type="button"
+      onClick={onSync}
+      title={title}
+      className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-semibold ${depth ? "bg-[#8a5000] text-white" : "text-white/60"}`}
+    >
+      <Icon name={offline ? "wifi_off" : "sync"} className="text-[16px]" />
+      {depth > 0 && <span>{depth}</span>}
+    </button>
   );
 }
 
