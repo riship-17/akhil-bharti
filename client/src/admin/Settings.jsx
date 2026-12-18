@@ -135,8 +135,9 @@ export default function Settings({ call, token }) {
         <h2>Email sending limit</h2>
         <p className="muted small">
           The most emails the site sends in any 24 hours. Bhojan Pass broadcasts and certificates go out in phases: they pause at
-          this limit and carry on by themselves once room frees up. Keep it within your Resend plan (the free plan allows 100 a day
-          and 3,000 a month; Pro has no daily limit), leaving room for single emails like a pass or a password reset.
+          this limit and carry on by themselves once room frees up. Keep it within your Brevo plan (the free plan allows 300 a day;
+          paid plans lift the daily cap and draw on a monthly credit balance instead), leaving room for single emails like a pass
+          or a password reset.
         </p>
         <label className="field-label" htmlFor="dailyLimit"><span className="field-en">Emails per 24 hours</span></label>
         <input id="dailyLimit" type="number" min="10" max="100000" value={s.mail?.dailyLimit ?? 300}
@@ -192,7 +193,7 @@ function Certificates({ s, setS, call, token }) {
           <div>
             <p><b>{info.sent}</b> of <b>{info.verified}</b> confirmed participants have been emailed their certificate.{info.failed > 0 && <> <b>{info.failed}</b> failed — send again to retry them.</>}</p>
             <BulkProgress info={info} noun="certificates" onStop={() => act("stop")} />
-            {!info.mailEnabled && <p className="muted small">Email is not set up on the server (RESEND_API_KEY).</p>}
+            {!info.mailEnabled && <p className="muted small">Email is not set up on the server (BREVO_API_KEY).</p>}
           </div>
           {confirm ? (
             <div className="broadcast-confirm">

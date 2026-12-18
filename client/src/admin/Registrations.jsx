@@ -78,7 +78,7 @@ export default function Registrations({ call, token }) {
       </div>
 
       {stats && !stats.mailEnabled && (
-        <p className="admin-hint">Email is not set up, so Bhojan Passes can't be emailed (sending one still puts it in the participant's account). Add <code>RESEND_API_KEY</code> to <code>server/.env</code> to turn it on.</p>
+        <p className="admin-hint">Email is not set up, so Bhojan Passes can't be emailed (sending one still puts it in the participant's account). Add <code>BREVO_API_KEY</code> to <code>server/.env</code> to turn it on.</p>
       )}
 
       <PassBroadcast call={call} stats={stats} onDone={load} />

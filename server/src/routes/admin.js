@@ -419,7 +419,7 @@ router.get("/payments/export.xlsx", async (req, res) => {
 
 // ---- Bulk emails (Bhojan Pass broadcast, certificates), sent in daily phases: see lib/bulk.js ----
 
-const NO_MAIL = "Email is not set up on the server (RESEND_API_KEY).";
+const NO_MAIL = "Email is not set up on the server (BREVO_API_KEY).";
 
 async function passSummary() {
   const [verified, sent, failed, status] = await Promise.all([

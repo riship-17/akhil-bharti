@@ -64,20 +64,22 @@ Two ways, both from **Registrations**:
 
 The table's *Bhojan Pass* column shows who has been emailed. Without email set up, **Send Bhojan Pass** still puts the pass in the participant's account (the broadcast needs email). A pass link or QR only works once the pass has been sent, and shows **NOT VALID** if the registration is later moved out of *verified*. The same QR code is what the gate workers scan on the day (see *On the day* below).
 
-## Email with Resend (optional)
+## Email with Brevo (optional)
 
-Set `RESEND_API_KEY` in `server/.env` (Resend → API Keys). The site then emails:
+Set `BREVO_API_KEY` in `server/.env` (Brevo → SMTP & API → API Keys). The site then emails:
 
-- **Confirmation + Bhojan Pass**, with the fee receipt (PDF) attached: when an organiser sends it (see above). The QR code is inside the email, with a link to `/pass/<code>`.
+- **Confirmation + Bhojan Pass**, with the fee receipt (PDF) attached: when an organiser sends it (see above). The QR code is shown from `/api/pass/<code>/qr.png` and attached as a PNG, with a link to `/pass/<code>`.
 - **Password reset**: when a participant uses *Forgot password*.
 - **Rejected**: with the admin's note.
 - **Certificate of participation**: after the conference (see below).
 
-**Before going live, verify a sending domain.** In Resend → Domains, add your domain (for example `abrsmgujarat.org`), add the DNS records it shows, and wait until it says *Verified*. Then set `MAIL_FROM="ABRSM Gujarat <noreply@abrsmgujarat.org>"`. Until then, leave `MAIL_FROM` on `onboarding@resend.dev`: Resend only delivers those emails to the address you signed up to Resend with, so they are only useful for testing. A Gmail address cannot be used as `MAIL_FROM`. Set `MAIL_REPLY_TO` if participants should be able to reply to a real inbox.
+**Before going live, verify a sending domain.** In Brevo → Senders, domains & dedicated IPs → Domains, add your domain (for example `abrsmgujarat.org`), add the DNS records it shows (DKIM and a Brevo code record), and wait until it says *Verified*. Then set `MAIL_FROM="ABRSM Gujarat <noreply@abrsmgujarat.org>"`. Until then the only sender Brevo accepts is the address you signed up with, which is why participants would see a personal address on conference mail. A Gmail address cannot be verified as a domain. Set `MAIL_REPLY_TO` if participants should be able to reply to a real inbox.
+
+`PUBLIC_URL` matters more than it did before: Brevo cannot embed an attached image, so the Bhojan Pass QR code in the email is loaded from `PUBLIC_URL/api/pass/<code>/qr.png`. If `PUBLIC_URL` is unset the email falls back to the address the request arrived on, which is wrong for anyone reading the mail later.
 
 ### Daily email limit
 
-**Payment & settings → Email sending limit** sets the most emails the site sends in any 24 hours (default 300). Bhojan Pass broadcasts and certificates go out in phases: they send until the limit is reached, pause, and carry on by themselves once room frees up in the rolling 24 hours (also after a server restart). The panels show progress, emails used in the last 24 hours, when sending resumes, and a *Stop sending* link. Single emails (one pass, a password reset, a rejection) always go out and count towards the limit, so keep it within your Resend plan: the free plan allows 100 emails a day and 3,000 a month; Pro has no daily limit.
+**Payment & settings → Email sending limit** sets the most emails the site sends in any 24 hours (default 300). Bhojan Pass broadcasts and certificates go out in phases: they send until the limit is reached, pause, and carry on by themselves once room frees up in the rolling 24 hours (also after a server restart). The panels show progress, emails used in the last 24 hours, when sending resumes, and a *Stop sending* link. Single emails (one pass, a password reset, a rejection) always go out and count towards the limit, so keep it within your Brevo plan: the free plan allows 300 emails a day, while paid plans lift the daily cap and bill against a monthly credit balance instead. Check **Brevo → Statistics → Transactional** for what you have left.
 
 Without email set up, the app still works, but nothing is emailed: passes only appear in participants' accounts, and *Forgot password* asks people to call the organisers.
 
@@ -165,7 +167,7 @@ Any Node host (Render, Railway, a VPS):
 
 - Build command: `npm install && npm run build`
 - Start command: `npm start`
-- Environment: `MONGODB_URI` (MongoDB Atlas), `ADMIN_PASSWORD`, `JWT_SECRET`, `PUBLIC_URL`, optional `RESEND_API_KEY` / `MAIL_FROM`
+- Environment: `MONGODB_URI` (MongoDB Atlas), `ADMIN_PASSWORD`, `JWT_SECRET`, `PUBLIC_URL`, optional `BREVO_API_KEY` / `MAIL_FROM`
 
 The Express server serves the built React app and the API from the same URL. Uploaded screenshots are kept in MongoDB, so no persistent disk is needed.
 

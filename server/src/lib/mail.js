@@ -1,35 +1,56 @@
 import { EVENT, rupees } from "../../../shared/constants.js";
 import { MailLog, Registration, Settings } from "../models.js";
 import { certificateFilename, certificatePdf } from "./certificate.js";
-import { passQrPng, passUrl, siteUrl } from "./pass.js";
+import { passQrPng, passQrUrl, passUrl, siteUrl } from "./pass.js";
 import { payeeOf, receiptFilename, receiptPdf } from "./receipt.js";
 
-// Email through Resend (https://resend.com). MAIL_FROM must use a domain verified in Resend;
-// onboarding@resend.dev only delivers to the Resend account owner's own address (fine for testing).
-const { RESEND_API_KEY, MAIL_FROM = "ABRSM Gujarat <onboarding@resend.dev>", MAIL_REPLY_TO } = process.env;
+// Email through Brevo (https://brevo.com → SMTP & API → API Keys). MAIL_FROM must be a sender Brevo has
+// verified (Senders, domains & dedicated IPs); it refuses anything else, so verify the domain before going live.
+const { BREVO_API_KEY, MAIL_FROM = "ABRSM Gujarat <noreply@abrsmgujarat.org>", MAIL_REPLY_TO } = process.env;
 
-export const mailEnabled = Boolean(RESEND_API_KEY);
+export const mailEnabled = Boolean(BREVO_API_KEY);
+
+// MAIL_FROM / MAIL_REPLY_TO are written as `Name <address>`; Brevo wants the two parts apart.
+function address(value) {
+  const m = /^\s*(.*?)\s*<\s*([^>]+?)\s*>\s*$/.exec(value);
+  return m ? { name: m[1] || undefined, email: m[2] } : { email: String(value).trim() };
+}
+
+const sender = address(MAIL_FROM);
+const replyTo = MAIL_REPLY_TO ? address(MAIL_REPLY_TO) : undefined;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function sendResend(message, attempt = 1) {
-  const res = await fetch("https://api.resend.com/emails", {
+async function sendBrevo(message, attempt = 1) {
+  const { to, subject, html, attachments } = message;
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
-    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: MAIL_FROM, reply_to: MAIL_REPLY_TO || undefined, ...message }),
+    headers: { "api-key": BREVO_API_KEY, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      sender,
+      replyTo,
+      to: to.map((email) => ({ email })),
+      subject,
+      htmlContent: html,
+      // Brevo takes base64 under `attachment`, and has no Content-ID field: every file is a download,
+      // never an inline image. Anything shown inside the email has to be a hosted URL instead.
+      attachment: attachments?.map(({ filename, content }) => ({ name: filename, content })),
+    }),
     signal: AbortSignal.timeout(30000),
   });
   if (res.status === 429 && attempt < 5) {
     await sleep((Number(res.headers.get("retry-after")) || attempt) * 1000);
-    return sendResend(message, attempt + 1);
+    return sendBrevo(message, attempt + 1);
   }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Resend ${res.status}: ${body.message || "request failed"}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(`Brevo ${res.status}: ${body.message || "request failed"}`);
+  }
 }
 
 // Sends one email and logs it, so the daily limit can count it.
 async function send(kind, message) {
-  await sendResend(message);
+  await sendBrevo(message);
   await MailLog.create({ kind }).catch((err) => console.error("[mail] could not log email:", err.message));
 }
 
@@ -53,7 +74,7 @@ export async function mailQuota() {
 }
 
 // The provider refusing because its own daily / rate limit is used up (as opposed to a bad address).
-export const isLimitError = (message = "") => /quota|limit|5\.4\.5|too many/i.test(message);
+export const isLimitError = (message = "") => /quota|limit|credit|5\.4\.5|too many/i.test(message);
 
 const esc = (s = "") =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -76,13 +97,12 @@ const row = (k, v) =>
 const button = (href, label) =>
   `<a href="${esc(href)}" style="display:inline-block;background:#a4380f;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:8px">${label}</a>`;
 
-const PASS_QR_ID = "bhojan-pass-qr";
-
 export const certificateUrl = (token, site) => `${site}/api/certificate/${token}`;
 
 const templates = {
   // Bhojan Pass, sent by admins after verifying the payment, with the fee receipt attached as a PDF.
-  // The QR code is embedded in the email (cid:) so it shows without loading remote images.
+  // The QR code is shown from its hosted address (Brevo cannot embed an attached image), and attached as
+  // a PNG as well so the pass still works where remote images are blocked.
   pass: async (r, site, { payee } = {}) => ({
     subject: `Registration confirmed + Bhojan Pass – ${r.regNo} | ABRSM State Conference 2026`,
     html: layout(`
@@ -91,24 +111,22 @@ const templates = {
       <table style="border-collapse:collapse;margin:12px 0">${row("Registration No", r.regNo)}${row("Amount paid", rupees(r.amount))}${row("Date", EVENT.dateEn)}${row("Venue", EVENT.venueEn)}</table>
       <div style="border:2px solid #a4380f;border-radius:12px;padding:20px;text-align:center;margin:20px 0">
         <div style="font-weight:bold;font-size:18px;color:#a4380f">Bhojan Pass</div>
-        <img src="cid:${PASS_QR_ID}" width="220" height="220" alt="Bhojan Pass QR code" style="display:block;margin:12px auto">
+        <img src="${esc(passQrUrl(r.pass.token, site))}" width="220" height="220" alt="Bhojan Pass QR code" style="display:block;margin:12px auto">
         <div style="font-weight:bold">${esc(r.fullName)} · ${esc(r.regNo)}</div>
-        <p style="margin:8px 0 16px">Show this QR code at the food counter.</p>
+        <p style="margin:8px 0 16px">Show this QR code at the food counter. If the code does not appear above, open the pass with the button below — the same code is also attached to this email.</p>
         ${button(passUrl(r.pass.token, site), "Open Bhojan Pass")}
       </div>
       <p>The receipt for your fees is attached to this email as a PDF.</p>
       <p style="color:#6b625b;font-size:13px">Please keep this email. You can also open the pass and download the receipt any time by logging in to the website. Your certificate of participation will be emailed to you after the conference.</p>`),
     attachments: [
+      // Kept as a plain attachment as well, so a blocked or unreachable image still leaves a usable pass.
       {
         filename: `${r.regNo}-bhojan-pass.png`,
         content: (await passQrPng(r.pass.token, site)).toString("base64"),
-        content_type: "image/png",
-        content_id: PASS_QR_ID,
       },
       {
         filename: receiptFilename(r),
         content: (await receiptPdf(r, payee)).toString("base64"),
-        content_type: "application/pdf",
       },
     ],
   }),
@@ -140,12 +158,11 @@ const templates = {
     attachments: [{
       filename: certificateFilename(r),
       content: (await certificatePdf(r, signatories)).toString("base64"),
-      content_type: "application/pdf",
     }],
   }),
 };
 
-// Sends one email to a participant (a registration or a user account). Never throws — returns true when Resend accepted it.
+// Sends one email to a participant (a registration or a user account). Never throws — returns true when Brevo accepted it.
 // `origin` is the site address from the current request, used for links when PUBLIC_URL is not set.
 export async function notify(kind, to, { origin, ...extra } = {}) {
   if (!mailEnabled) {
@@ -170,7 +187,7 @@ export async function sendPass(reg, origin) {
     reg.set("pass.issuedAt", issuedAt);
     await Registration.updateOne({ _id: reg._id }, { $set: { "pass.issuedAt": issuedAt } });
   }
-  if (!mailEnabled) return { sent: false, error: "Email is not set up on the server (RESEND_API_KEY)." };
+  if (!mailEnabled) return { sent: false, error: "Email is not set up on the server (BREVO_API_KEY)." };
   try {
     const payee = payeeOf(await Settings.load());
     const { subject, html, attachments } = await templates.pass(reg, siteUrl(origin), { payee });
@@ -190,7 +207,7 @@ export async function sendPass(reg, origin) {
 
 // Certificate email; records the result on the registration so a bulk send can be resumed.
 export async function sendCertificate(reg, { origin, signatories }) {
-  if (!mailEnabled) return { sent: false, error: "Email is not set up on the server (RESEND_API_KEY)." };
+  if (!mailEnabled) return { sent: false, error: "Email is not set up on the server (BREVO_API_KEY)." };
   try {
     const { subject, html, attachments } = await templates.certificate(reg, siteUrl(origin), { signatories });
     await send("certificate", { to: [reg.email], subject, html, attachments });

@@ -87,7 +87,7 @@ async function runJob(kind) {
       if (sent) {
         run.sent++;
       } else if (isLimitError(error)) {
-        // Resend's own limit is used up (e.g. the plan's daily quota): wait an hour and carry on.
+        // Brevo's own limit is used up (a spent daily quota or credit balance): wait an hour and carry on.
         run.waitingUntil = new Date(Date.now() + 60 * 60 * 1000);
         run.error = error;
         done = false;
@@ -96,7 +96,7 @@ async function runJob(kind) {
         run.failed++;
         run.skip.add(String(r._id));
       }
-      await sleep(600); // stay under Resend's rate limit
+      await sleep(600); // stay under Brevo's rate limit
     }
     if (done) await clearQueue(kind);
   } catch (err) {
