@@ -3,9 +3,9 @@ import rateLimit from "express-rate-limit";
 import { FEE, UPI, bankOf, designationText } from "../../../shared/constants.js";
 import { DemoRegistration, Registration, Settings } from "../models.js";
 import { sendFile } from "../lib/files.js";
-import { mailEnabled, sendPass } from "../lib/mail.js";
+import { mailEnabled } from "../lib/mail.js";
 import { certificateFilename, certificatePdf } from "../lib/certificate.js";
-import { passQrPng } from "../lib/pass.js";
+import { newPassToken, passQrPng } from "../lib/pass.js";
 import { payeeOf, receiptFilename, receiptPdf } from "../lib/receipt.js";
 
 const router = Router();
@@ -92,22 +92,32 @@ router.get("/certificate/:token", passLimit, async (req, res) => {
   res.send(await certificatePdf(r, settings.certificate.signatories));
 });
 
-// ---- "Send me my QR code again" ----
+// ---- "Show me my QR code" ----
 //
 // Participants are told to show their registration QR code at the gate, and many will have lost the
-// email by the morning of the conference. This lets them ask for it again from /my-qr with the two
-// things printed on every confirmation: their ABRSM registration number and the mobile number they
-// registered with. The pass only ever goes to the address on the registration, never to one typed in
-// here, so knowing someone else's number does not get you their pass.
+// email by the morning of the conference. /my-qr gives it straight back on the screen once they enter
+// the two things printed on every confirmation: their ABRSM registration number and the mobile number
+// they registered with. Nothing is emailed, so it works at the gate on a phone with no signal to spare
+// and nobody waits for a message to arrive.
 
+// Guessing a mobile number against a known registration number is the only attack here, so the limit is
+// about stopping that rather than about the cost of the request.
 const qrLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 8,
-  message: { error: "Too many attempts. Please wait a few minutes, or call the registration desk." },
+  limit: 20,
+  message: { error: "Too many attempts. Please wait a few minutes, or ask at the registration counter." },
 });
 
 // Participants write their mobile number with spaces, +91, or a leading 0.
 const cleanMobile = (value) => String(value || "").replace(/\D/g, "").slice(-10);
+
+// Gives a confirmed registration a pass if it does not have one yet, so its QR code can be shown and
+// will scan at the gate. Mirrors what an organiser sending the pass by email does.
+async function issuePass(r) {
+  if (!r.pass?.token) r.set("pass.token", newPassToken());
+  if (!r.pass?.issuedAt) r.set("pass.issuedAt", new Date());
+  await r.save();
+}
 
 router.post("/my-qr", qrLimit, async (req, res) => {
   const regNo = String(req.body?.regNo || "").trim().toUpperCase().replace(/\s+/g, "");
@@ -115,10 +125,6 @@ router.post("/my-qr", qrLimit, async (req, res) => {
   if (!regNo || mobile.length !== 10) {
     return res.status(400).json({ error: "Enter your registration number and the 10-digit mobile number you registered with." });
   }
-  if (!mailEnabled) {
-    return res.status(503).json({ error: "Email is not working just now. Please call the registration desk." });
-  }
-
   // Matched on both, so a guessed registration number alone is not enough.
   const r = await Registration.findOne({ regNo, mobile: new RegExp(`${mobile}$`) });
   if (!r) {
@@ -127,18 +133,24 @@ router.post("/my-qr", qrLimit, async (req, res) => {
   if (r.status !== "verified") {
     return res.status(400).json({
       error: r.status === "rejected"
-        ? "This registration was not confirmed. Please call the registration desk."
-        : "Your payment is still being checked, so the pass has not been issued yet. Please call the registration desk.",
+        ? "This registration was not confirmed. Please ask at the registration counter."
+        : "Your payment is still being checked, so the pass has not been issued yet. Please ask at the registration counter.",
     });
   }
 
-  // The same email an organiser sends, QR code and fee receipt included, to the registered address.
-  const { sent, error } = await sendPass(r, `${req.protocol}://${req.get("host")}`);
-  if (!sent) return res.status(502).json({ error: error || "Could not send the email. Please call the registration desk." });
+  // The pass has to exist before its QR code can be shown: a registration confirmed by an organiser who
+  // never sent the email has a token but no issue date, and the gate refuses a pass that was never issued.
+  if (!r.pass?.token || !r.pass?.issuedAt) {
+    await issuePass(r);
+  }
 
-  // Only enough of the address to recognise it, so the page cannot be used to read someone's email.
-  const [name, domain] = r.email.split("@");
-  res.json({ ok: true, sentTo: `${name.slice(0, 2)}${"\u2022".repeat(Math.max(3, name.length - 2))}@${domain}` });
+  res.json({
+    ok: true,
+    regNo: r.regNo,
+    fullName: r.fullName,
+    // The page shows the QR from /api/pass/<token>/qr.png and links to the full pass.
+    token: r.pass.token,
+  });
 });
 
 export default router;

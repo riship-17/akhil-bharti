@@ -3,15 +3,15 @@ import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import { Banner, Field, Icon, inputClass, primaryButton } from "../components/ui.jsx";
 
-// "Send me my registration QR code again" — the page the invitation email links to.
+// "Show me my registration QR code" — the page the invitation email links to.
 // Plenty of participants will have lost the confirmation email by the morning of the conference, and the
-// registration desk cannot work through 3,000 of them by phone. This asks for the two things printed on
-// every confirmation (the registration number and the mobile registered with) and sends the pass to the
-// address already on the registration, never to one typed in here. See POST /api/my-qr.
+// registration counter cannot work through 3,000 of them by hand. This asks for the two things printed on
+// every confirmation (the registration number and the mobile registered with) and puts the QR code
+// straight on the screen, which is what the worker at the table scans. See POST /api/my-qr.
 export default function MyQr() {
   const [regNo, setRegNo] = useState("");
   const [mobile, setMobile] = useState("");
-  const [sent, setSent] = useState(null);
+  const [pass, setPass] = useState(null); // { token, regNo, fullName }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -20,7 +20,7 @@ export default function MyQr() {
     setBusy(true);
     setError("");
     try {
-      setSent(await api("/my-qr", { method: "POST", body: { regNo, mobile } }));
+      setPass(await api("/my-qr", { method: "POST", body: { regNo, mobile } }));
     } catch (err) {
       setError(err.message);
     }
@@ -35,40 +35,48 @@ export default function MyQr() {
           <div>
             <p className="text-sm font-semibold uppercase tracking-wide text-primary">State Conference 2026</p>
             <h1 className="mt-1 text-2xl font-semibold">
-              {sent ? "QR code sent" : "Get my registration QR code"}
+              {pass ? pass.fullName : "Show my registration QR code"}
             </h1>
           </div>
 
-          {sent ? (
+          {pass ? (
             <>
+              <div className="rounded-2xl bg-white p-4 text-center ring-[1.5px] ring-outline-variant">
+                <img
+                  src={`/api/pass/${pass.token}/qr.png`}
+                  width="260" height="260" alt={`Registration QR code for ${pass.regNo}`}
+                  className="mx-auto block h-auto w-full max-w-[260px]"
+                />
+                <p className="mt-3 text-lg font-bold tracking-wide">{pass.regNo}</p>
+              </div>
               <div className="flex items-start gap-2.5 rounded-xl bg-primary-container/50 p-3.5 text-[15px]">
-                <Icon name="check_circle" fill className="mt-0.5 text-[20px] text-primary" />
+                <Icon name="qr_code_scanner" fill className="mt-0.5 text-[20px] text-primary" />
                 <div>
-                  Your registration QR code and fee receipt are on their way to <b>{sent.sentTo}</b>.
-                  It usually arrives within a minute.
+                  Show this QR code at the registration counter. Take a screenshot now, so you have it even
+                  if the network is slow at the venue.
                 </div>
               </div>
-              <p className="text-[15px] text-on-surface-variant">
-                Not there? Look in Spam and Promotions. If it still has not arrived, call the registration
-                desk on the numbers in your invitation email.
-              </p>
               <p className="text-[15px] leading-relaxed text-on-surface-variant">
-                તમારો રજિસ્ટ્રેશન QR કોડ તમારા ઈ-મેઇલ પર મોકલવામાં આવ્યો છે. જો ન મળે તો Spam ફોલ્ડર તપાસો.
+                આ QR કોડ રજિસ્ટ્રેશન કાઉન્ટર પર દર્શાવો. સંમેલન સ્થળે નેટવર્ક ધીમું હોઈ શકે છે, તેથી હમણાં જ
+                સ્ક્રીનશોટ લઈ લેવા વિનંતી છે.
               </p>
-              <button type="button" className="font-semibold text-primary underline"
-                onClick={() => { setSent(null); setRegNo(""); setMobile(""); setError(""); }}>
-                Send to another registration
+              <Link to={`/pass/${pass.token}`} className="font-semibold text-primary underline">
+                Open the full pass, with the fee receipt
+              </Link>
+              <button type="button" className="block font-semibold text-primary underline"
+                onClick={() => { setPass(null); setRegNo(""); setMobile(""); setError(""); }}>
+                Look up another registration
               </button>
             </>
           ) : (
             <>
               <p className="text-[15px] text-on-surface-variant">
                 Lost the confirmation email? Enter your registration number and the mobile number you
-                registered with, and we will send the QR code again to the email address on your registration.
+                registered with, and your QR code will appear here straight away — nothing is emailed.
               </p>
               <p className="text-[15px] leading-relaxed text-on-surface-variant">
-                રજિસ્ટ્રેશન QR કોડ ફરીથી મેળવવા માટે તમારો રજિસ્ટ્રેશન નંબર અને રજિસ્ટ્રેશન સમયે આપેલો
-                મોબાઈલ નંબર નીચે ભરો. QR કોડ તમારા રજિસ્ટર્ડ ઈ-મેઇલ પર મોકલવામાં આવશે.
+                રજિસ્ટ્રેશન QR કોડ મેળવવા માટે તમારો રજિસ્ટ્રેશન નંબર અને રજિસ્ટ્રેશન સમયે આપેલો
+                મોબાઈલ નંબર નીચે ભરો. QR કોડ તરત જ આ સ્ક્રીન પર દેખાશે.
               </p>
 
               <form onSubmit={submit} className="space-y-5">
@@ -85,13 +93,13 @@ export default function MyQr() {
                 {error && <Banner>{error}</Banner>}
 
                 <button className={`${primaryButton} w-full`} disabled={busy || !regNo.trim() || !mobile.trim()}>
-                  {busy ? "Sending…" : "Email me my QR code"}
+                  {busy ? "Checking…" : "Show my QR code"}
                 </button>
               </form>
 
               <p className="text-[13px] text-on-surface-variant">
-                The QR code is only ever sent to the email address already on your registration, never to an
-                address typed in here. You can also see it any time by{" "}
+                Your registration number and mobile number must both match the registration, so nobody else
+                can bring up your pass. You can also see it any time by{" "}
                 <Link to="/login" className="font-semibold text-primary underline">logging in to your account</Link>.
               </p>
             </>
