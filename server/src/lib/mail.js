@@ -97,6 +97,11 @@ const row = (k, v) =>
 const button = (href, label) =>
   `<a href="${esc(href)}" style="display:inline-block;background:#a4380f;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:8px">${label}</a>`;
 
+// Plain text as the committee typed it in the organiser panel: a blank line starts a new paragraph
+// and a single newline stays a line break. Escaped first, so nothing typed can inject HTML.
+export const paragraphs = (text = "") =>
+  String(text).trim().split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("") || "<p></p>";
+
 export const certificateUrl = (token, site) => `${site}/api/certificate/${token}`;
 
 const templates = {
@@ -218,4 +223,11 @@ export async function sendCertificate(reg, { origin, signatories }) {
     await Registration.updateOne({ _id: reg._id }, { $set: { "certificate.lastError": err.message.slice(0, 300) } });
     return { sent: false, error: err.message };
   }
+}
+
+// One committee-composed email (see lib/campaign.js). It goes through the same `send` as the rest of
+// the conference mail, so it counts towards the daily limit, and wears the same layout so it does not
+// look as though it came from somewhere else. Throws on failure; the caller records it per recipient.
+export async function sendCampaignEmail({ to, subject, body, attachments }) {
+  await send("campaign", { to: [to], subject, html: layout(paragraphs(body)), attachments });
 }

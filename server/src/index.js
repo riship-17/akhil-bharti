@@ -61,5 +61,7 @@ await Registration.collection.dropIndex("utr_1").catch(() => {});
 // Carry on bulk emails (passes, certificates) that were waiting for the daily limit or cut off by a restart.
 const { startBulkScheduler } = await import("./lib/bulk.js");
 startBulkScheduler();
+const { startCampaignScheduler } = await import("./lib/campaign.js");
+startCampaignScheduler();
 const port = Number(process.env.PORT) || 5050;
 app.listen(port, () => console.log(`API ready on http://localhost:${port}`));

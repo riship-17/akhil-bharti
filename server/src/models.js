@@ -243,3 +243,45 @@ const mailLogSchema = new mongoose.Schema(
 );
 
 export const MailLog = mongoose.model("MailLog", mailLogSchema);
+
+// An email the committee composes in the organiser panel: a draft until it is sent, then sent in
+// phases against the same daily limit as the pass and certificate broadcasts (see lib/campaign.js).
+const campaignSchema = new mongoose.Schema(
+  {
+    subject: { type: String, default: "" },
+    // Plain text as the committee typed it. Blank lines become paragraphs when the email is built;
+    // it is escaped there, so nothing typed here can inject HTML into a participant's inbox.
+    body: { type: String, default: "" },
+    attachments: [
+      {
+        _id: false,
+        fileId: { type: mongoose.Schema.Types.ObjectId, required: true },
+        filename: String,
+        contentType: String,
+        size: Number,
+      },
+    ],
+    // Every chosen participant with the result of their send, so a job paused by the daily limit or
+    // cut off by a restart carries on where it stopped, and the panel can list who failed.
+    // The address is copied in, so the campaign still reads the same if a participant changes theirs.
+    recipients: [
+      {
+        _id: false,
+        reg: { type: mongoose.Schema.Types.ObjectId, ref: "Registration" },
+        email: String,
+        name: String,
+        sentAt: Date,
+        error: String,
+      },
+    ],
+    status: { type: String, enum: ["draft", "sending", "paused", "sent", "stopped"], default: "draft", index: true },
+    // Set while a phase waits for room in the rolling 24 hours, or for Brevo's own limit.
+    waitingUntil: Date,
+    lastError: String,
+    startedAt: Date,
+    finishedAt: Date,
+  },
+  { timestamps: true }
+);
+
+export const Campaign = mongoose.model("Campaign", campaignSchema);

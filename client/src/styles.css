@@ -389,3 +389,11 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 @media (max-width: 640px) {
   .admin input, .admin select, .admin textarea, .login-page input { font-size: 16px; }
 }
+
+/* Committee email: the participant picker, a scrolling list of tick boxes under the filters. */
+.admin-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.recipient-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); background: var(--card); margin-top: 10px; }
+.recipient { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.recipient:last-child { border-bottom: 0; }
+.recipient:hover { background: var(--bg); }
+.recipient input { width: auto; margin: 0; }

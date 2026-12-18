@@ -1,0 +1,403 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { upload } from "../api.js";
+import { CADRES, DISTRICTS } from "../../../shared/constants.js";
+
+// Committee emails: write a message, attach a file, pick which participants it goes to, and send.
+// Sending goes out in phases against the daily limit, so a large list keeps going on its own after
+// the limit is reached (see server/src/lib/campaign.js).
+
+const STATUSES = [
+  { value: "verified", label: "Confirmed" },
+  { value: "pending", label: "Awaiting payment check" },
+  { value: "rejected", label: "Rejected" },
+];
+
+const kb = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const at = (d) => new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+
+export default function Compose({ call, token }) {
+  const [list, setList] = useState(null);
+  const [openId, setOpenId] = useState(null);
+  const [msg, setMsg] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setList(await call("/admin/campaigns"));
+    } catch (err) {
+      setMsg(err.message);
+    }
+  }, [call]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function create() {
+    setMsg("");
+    try {
+      const c = await call("/admin/campaigns", { method: "POST" });
+      await load();
+      setOpenId(c.id);
+    } catch (err) {
+      setMsg(err.message);
+    }
+  }
+
+  if (openId) {
+    return <Editor id={openId} call={call} token={token} onClose={() => { setOpenId(null); load(); }} />;
+  }
+
+  return (
+    <div className="admin-main">
+      <div className="admin-head">
+        <h1>Committee email</h1>
+        <button type="button" className="btn" onClick={create}>Write a new email</button>
+      </div>
+
+      {msg && <p className="field-error">{msg}</p>}
+      {list && !list.mailEnabled && (
+        <p className="admin-hint">Email is not set up on the server, so nothing can be sent. Add <code>BREVO_API_KEY</code> to turn it on.</p>
+      )}
+      {list && (
+        <p className="muted small">
+          {list.quota.left} of {list.quota.limit} emails left in the last 24 hours. A send pauses at the limit and carries
+          on by itself once room frees up — you can close this page while it runs.
+        </p>
+      )}
+
+      {!list ? (
+        <p className="muted">Loading…</p>
+      ) : !list.items.length ? (
+        <p className="muted">No emails yet. <b>Write a new email</b> to send a notice to participants.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="reg-table">
+            <thead>
+              <tr><th>Subject</th><th>To</th><th>Status</th><th>Last change</th><th /></tr>
+            </thead>
+            <tbody>
+              {list.items.map((c) => (
+                <tr key={c.id}>
+                  <td>{c.subject || <span className="muted">(no subject)</span>}</td>
+                  <td>{c.total} {c.total === 1 ? "person" : "people"}</td>
+                  <td><StatusText c={c} /></td>
+                  <td className="muted small">{at(c.updatedAt)}</td>
+                  <td><button type="button" className="link" onClick={() => setOpenId(c.id)}>Open</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatusText({ c }) {
+  if (c.status === "draft") return <span className="muted">Draft</span>;
+  if (c.status === "sent") return <>Sent to {c.sent}{c.failed > 0 && <>, {c.failed} failed</>}</>;
+  if (c.status === "stopped") return <>Stopped after {c.sent}</>;
+  if (c.status === "paused") return <>Paused — {c.sent} of {c.total} sent{c.waitingUntil && <>, resumes {at(c.waitingUntil)}</>}</>;
+  return <>Sending — {c.sent} of {c.total}</>;
+}
+
+function Editor({ id, call, token, onClose }) {
+  const [c, setC] = useState(null);
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [chosen, setChosen] = useState(new Set());
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [dirty, setDirty] = useState(false);
+
+  const path = `/admin/campaigns/${id}`;
+  const locked = c && c.status !== "draft" && c.status !== "stopped";
+
+  // Loads the campaign, and keeps refreshing while a send is going on so progress moves by itself.
+  useEffect(() => {
+    let timer;
+    const load = () =>
+      call(path)
+        .then((d) => {
+          setC(d);
+          if (!dirty) {
+            setSubject(d.subject);
+            setBody(d.body);
+            setChosen(new Set(d.recipients.map((r) => String(r.reg))));
+          }
+          if (d.status === "sending") timer = setTimeout(load, 3000);
+          else if (d.status === "paused") timer = setTimeout(load, 60000);
+        })
+        .catch((e) => setMsg(e.message));
+    load();
+    return () => clearTimeout(timer);
+  }, [call, path, dirty]);
+
+  async function save(extra = {}) {
+    setMsg("");
+    const d = await call(path, { method: "PATCH", body: { subject, body, recipientIds: [...chosen], ...extra } });
+    setC((prev) => ({ ...prev, ...d }));
+    setDirty(false);
+    return d;
+  }
+
+  async function saveDraft() {
+    setBusy(true);
+    try {
+      await save();
+      setMsg("Saved.");
+    } catch (err) {
+      setMsg(err.message);
+    }
+    setBusy(false);
+  }
+
+  async function send() {
+    setBusy(true);
+    setMsg("");
+    try {
+      await save();
+      setC(await call(`${path}/send`, { method: "POST" }));
+      setConfirm(false);
+    } catch (err) {
+      setMsg(err.message);
+    }
+    setBusy(false);
+  }
+
+  async function act(action) {
+    setMsg("");
+    try {
+      setC({ ...c, ...(await call(`${path}/${action}`, { method: "POST" })) });
+    } catch (err) {
+      setMsg(err.message);
+    }
+  }
+
+  async function attach(file) {
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file);
+    setBusy(true);
+    setMsg("");
+    try {
+      // Saved against the draft straight away, so the file survives a closed tab like the text does.
+      if (dirty) await save();
+      setC({ ...c, ...(await upload(`${path}/attachments`, form, { token })) });
+    } catch (err) {
+      setMsg(err.message);
+    }
+    setBusy(false);
+  }
+
+  async function removeAttachment(fileId) {
+    setMsg("");
+    try {
+      setC({ ...c, ...(await call(`${path}/attachments/${fileId}`, { method: "DELETE" })) });
+    } catch (err) {
+      setMsg(err.message);
+    }
+  }
+
+  async function remove() {
+    if (!window.confirm("Delete this email? This cannot be undone.")) return;
+    try {
+      await call(path, { method: "DELETE" });
+      onClose();
+    } catch (err) {
+      setMsg(err.message);
+    }
+  }
+
+  if (!c) return <div className="admin-main"><p className="muted">Loading…</p></div>;
+
+  const used = c.attachments.reduce((n, a) => n + (a.size || 0), 0);
+
+  return (
+    <div className="admin-main">
+      <div className="admin-head">
+        <h1>{locked ? "Email being sent" : "Write an email"}</h1>
+        <button type="button" className="link" onClick={onClose}>← All emails</button>
+      </div>
+
+      {msg && <p className={msg === "Saved." ? "muted small" : "field-error"}>{msg}</p>}
+
+      {locked && (
+        <section className="panel">
+          <h2>Progress</h2>
+          <p><b>{c.sent}</b> of <b>{c.total}</b> sent{c.failed > 0 && <>, <b>{c.failed}</b> failed</>}.</p>
+          {c.status === "paused" && (
+            <p className="muted small">
+              Paused for the daily limit{c.waitingUntil && <> — carries on by itself {at(c.waitingUntil)}</>}.
+              {c.lastError && <> Last message from Brevo: {c.lastError}</>}
+            </p>
+          )}
+          {c.status === "sending" && <p className="muted small">Sending now. You can close this page; it keeps going on the server.</p>}
+          {(c.status === "sending" || c.status === "paused") && (
+            <button type="button" className="link" onClick={() => act("stop")}>Stop sending</button>
+          )}
+          {c.status === "stopped" && <button type="button" className="btn" onClick={() => act("send")}>Carry on sending</button>}
+          {c.failed > 0 && (
+            <details>
+              <summary>Who failed</summary>
+              <ul className="muted small">
+                {c.recipients.filter((r) => r.error).map((r) => <li key={r.email}>{r.name} ({r.email}) — {r.error}</li>)}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+
+      <section className="panel">
+        <h2>Message</h2>
+        <label className="field-label" htmlFor="subject"><span className="field-en">Subject</span></label>
+        <input id="subject" value={subject} disabled={locked} maxLength={200}
+          onChange={(e) => { setSubject(e.target.value); setDirty(true); }} />
+
+        <label className="field-label" htmlFor="body"><span className="field-en">Message</span></label>
+        <textarea id="body" rows={12} value={body} disabled={locked} maxLength={20000}
+          onChange={(e) => { setBody(e.target.value); setDirty(true); }} />
+        <p className="muted small">
+          Plain text. Leave a blank line between paragraphs. The conference heading and footer are added automatically,
+          so there is no need to write them.
+        </p>
+      </section>
+
+      <section className="panel">
+        <h2>Attachments</h2>
+        {c.attachments.length > 0 && (
+          <ul className="muted small">
+            {c.attachments.map((a) => (
+              <li key={a.fileId}>
+                <a href={`/api/admin/campaigns/${id}/attachments/${a.fileId}`} target="_blank" rel="noopener">{a.filename}</a>
+                {" "}({kb(a.size)})
+                {!locked && <> · <button type="button" className="link" onClick={() => removeAttachment(a.fileId)}>Remove</button></>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {!locked && (
+          <>
+            <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy}
+              onChange={(e) => { attach(e.target.files?.[0]); e.target.value = ""; }} />
+            <p className="muted small">
+              JPG, PNG or PDF, up to 4 MB in total ({kb(used)} used). Every recipient gets their own copy of the file, so
+              keep it small — for anything bigger, put it on the website and send the link in the message instead.
+            </p>
+          </>
+        )}
+      </section>
+
+      {!locked && <Recipients call={call} chosen={chosen} setChosen={(s) => { setChosen(s); setDirty(true); }} />}
+
+      {!locked && (
+        <section className="panel">
+          <h2>Send</h2>
+          {!c.mailEnabled && <p className="field-error">Email is not set up on the server (BREVO_API_KEY).</p>}
+          {confirm ? (
+            <div className="broadcast-confirm">
+              <p>
+                Send “{subject || "(no subject)"}” to <b>{chosen.size}</b> {chosen.size === 1 ? "participant" : "participants"}
+                {c.attachments.length > 0 && <> with {c.attachments.length} attachment{c.attachments.length > 1 ? "s" : ""}</>}?
+              </p>
+              <button type="button" className="btn" disabled={busy} onClick={send}>{busy ? "Starting…" : "Yes, send it"}</button>
+              <button type="button" className="link" onClick={() => setConfirm(false)}>Cancel</button>
+            </div>
+          ) : (
+            <>
+              <button type="button" className="btn" disabled={busy || !c.mailEnabled || !chosen.size || !subject.trim() || !body.trim()}
+                onClick={() => setConfirm(true)}>Send to {chosen.size} {chosen.size === 1 ? "person" : "people"}</button>
+              {" "}
+              <button type="button" className="link" disabled={busy} onClick={saveDraft}>Save draft</button>
+              {" · "}
+              <button type="button" className="link" onClick={remove}>Delete</button>
+            </>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+// The participant picker: narrow the list with the filters, then tick people or take everyone shown.
+function Recipients({ call, chosen, setChosen }) {
+  const [filters, setFilters] = useState({ status: "verified", district: "", cadre: "", q: "" });
+  const [items, setItems] = useState(null);
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    const params = new URLSearchParams(Object.entries(filters).filter(([, v]) => v));
+    const timer = setTimeout(() => {
+      call(`/admin/campaign-recipients?${params}`)
+        .then((d) => setItems(d.items))
+        .catch((e) => setMsg(e.message));
+    }, 250); // wait out typing in the search box
+    return () => clearTimeout(timer);
+  }, [call, filters]);
+
+  const shownIds = useMemo(() => (items || []).map((r) => String(r._id)), [items]);
+  const allShown = shownIds.length > 0 && shownIds.every((id) => chosen.has(id));
+
+  const toggle = (id) => {
+    const next = new Set(chosen);
+    next.has(id) ? next.delete(id) : next.add(id);
+    setChosen(next);
+  };
+
+  const toggleAllShown = () => {
+    const next = new Set(chosen);
+    shownIds.forEach((id) => (allShown ? next.delete(id) : next.add(id)));
+    setChosen(next);
+  };
+
+  const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
+
+  return (
+    <section className="panel">
+      <h2>Who it goes to</h2>
+      <p><b>{chosen.size}</b> {chosen.size === 1 ? "participant" : "participants"} chosen{chosen.size > 0 && <> · <button type="button" className="link" onClick={() => setChosen(new Set())}>Clear</button></>}</p>
+
+      <div className="filters">
+        <select value={filters.status} onChange={set("status")} aria-label="Status">
+          <option value="">Any status</option>
+          {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>
+        <select value={filters.district} onChange={set("district")} aria-label="District">
+          <option value="">Any district</option>
+          {DISTRICTS.map((d) => <option key={d.value} value={d.value}>{d.en}</option>)}
+        </select>
+        <select value={filters.cadre} onChange={set("cadre")} aria-label="Cadre">
+          <option value="">Any cadre</option>
+          {CADRES.map((d) => <option key={d.value} value={d.value}>{d.en}</option>)}
+        </select>
+        <input placeholder="Search name, email, registration no." value={filters.q} onChange={set("q")} />
+      </div>
+
+      {msg && <p className="field-error">{msg}</p>}
+      {!items ? (
+        <p className="muted">Loading…</p>
+      ) : !items.length ? (
+        <p className="muted">Nobody matches these filters.</p>
+      ) : (
+        <>
+          <p className="muted small">
+            {items.length} shown ·{" "}
+            <button type="button" className="link" onClick={toggleAllShown}>
+              {allShown ? "Unpick everyone shown" : "Pick everyone shown"}
+            </button>
+          </p>
+          <div className="recipient-list">
+            {items.map((r) => {
+              const id = String(r._id);
+              return (
+                <label key={id} className="recipient">
+                  <input type="checkbox" checked={chosen.has(id)} onChange={() => toggle(id)} />
+                  <span>{r.fullName} <span className="muted small">· {r.regNo} · {r.email}</span></span>
+                </label>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

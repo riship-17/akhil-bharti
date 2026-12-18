@@ -5,10 +5,11 @@ import mongoose from "mongoose";
 import {
   CADRES, FEE, MAX_DONATION, PAY_MODES, STATUSES, UPI, bankOf, designationText, labelOf, rupees, universityText,
 } from "../../../shared/constants.js";
-import { Payment, Registration, Scanner, Settings, User, newScannerCode } from "../models.js";
+import { Campaign, Payment, Registration, Scanner, Settings, User, newScannerCode } from "../models.js";
 import { cleanUtr, validEmail, validateUtr } from "../../../shared/validate.js";
 import { deleteFile, saveFile, sendFile, uploader } from "../lib/files.js";
-import { mailEnabled, notify, sendCertificate, sendPass } from "../lib/mail.js";
+import { campaignSummary, queueCampaign, stopCampaign } from "../lib/campaign.js";
+import { mailEnabled, mailQuota, notify, sendCertificate, sendPass } from "../lib/mail.js";
 import { bulkStatus, ensurePassToken, queueBulk, stopBulk } from "../lib/bulk.js";
 import { certificateFilename, certificatePdf } from "../lib/certificate.js";
 import { newPassToken } from "../lib/pass.js";
@@ -42,10 +43,11 @@ router.use(requireAdmin);
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function buildFilter({ status, district, q }) {
+function buildFilter({ status, district, cadre, q }) {
   const filter = {};
   if (STATUSES.includes(status)) filter.status = status;
   if (district) filter.district = String(district);
+  if (cadre && CADRES.some((c) => c.value === cadre)) filter.cadre = String(cadre);
   const term = String(q || "").trim();
   if (term) {
     const rx = new RegExp(escapeRegex(term), "i");
@@ -746,6 +748,148 @@ router.delete("/settings/qr", async (req, res) => {
   s.qr = undefined;
   await s.save();
   res.json(s);
+});
+
+// ---- Committee emails: compose a message, pick participants, send in phases (see lib/campaign.js) ----
+
+// Brevo refuses an attachment of 4 MB or more, and counts the whole email (content plus files)
+// against a 20 MB ceiling. The cap here is the total across a campaign's files, kept under the
+// per-file limit so a campaign can never build a message the provider will reject.
+const MAX_CAMPAIGN_BYTES = 4 * 1024 * 1024;
+const CAMPAIGN_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+
+async function findCampaign(req, res) {
+  const c = mongoose.isValidObjectId(req.params.id) ? await Campaign.findById(req.params.id) : null;
+  if (!c) res.status(404).json({ error: "Not found." });
+  return c;
+}
+
+// A campaign is only editable until it starts going out, so a message cannot change halfway
+// through a send and leave two different emails under one subject.
+function editable(c, res) {
+  if (c.status === "draft" || c.status === "stopped") return true;
+  res.status(400).json({ error: "This email has already been sent. Make a copy to send a different message." });
+  return false;
+}
+
+// The participants the picker lists, filtered the same way as the registrations table. Only the few
+// fields the picker shows, and only those with an address, so the committee cannot pick someone the
+// email could never reach.
+router.get("/campaign-recipients", async (req, res) => {
+  const items = await Registration.find({ ...buildFilter(req.query), email: { $nin: [null, ""] } })
+    .select("regNo fullName email district cadre status")
+    .sort({ fullName: 1 })
+    .limit(5000)
+    .lean();
+  res.json({ items, total: items.length });
+});
+
+router.get("/campaigns", async (req, res) => {
+  const [items, quota] = await Promise.all([
+    Campaign.find().sort({ updatedAt: -1 }).limit(50),
+    mailQuota(),
+  ]);
+  res.json({ items: items.map((c) => campaignSummary(c)), quota, mailEnabled });
+});
+
+router.post("/campaigns", async (req, res) => {
+  const c = await Campaign.create({ subject: "", body: "", recipients: [], attachments: [] });
+  res.status(201).json(campaignSummary(c));
+});
+
+router.get("/campaigns/:id", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c) return;
+  res.json({ ...campaignSummary(c, await mailQuota()), recipients: c.recipients, mailEnabled });
+});
+
+router.patch("/campaigns/:id", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c || !editable(c, res)) return;
+  const { subject, body, recipientIds } = req.body || {};
+  if (subject !== undefined) c.subject = String(subject).slice(0, 200);
+  if (body !== undefined) c.body = String(body).slice(0, 20000);
+  if (recipientIds !== undefined) {
+    if (!Array.isArray(recipientIds)) return res.status(400).json({ error: "Choose the people to send to." });
+    const ids = [...new Set(recipientIds.filter((id) => mongoose.isValidObjectId(id)).map(String))];
+    const regs = await Registration.find({ _id: { $in: ids }, email: { $nin: [null, ""] } })
+      .select("fullName email")
+      .lean();
+    // Anyone already emailed keeps their result, so re-picking the list cannot send them twice.
+    const done = new Map(c.recipients.filter((r) => r.sentAt).map((r) => [String(r.reg), r]));
+    c.recipients = regs.map((r) => done.get(String(r._id)) || { reg: r._id, email: r.email, name: r.fullName });
+  }
+  await c.save();
+  res.json(campaignSummary(c));
+});
+
+router.post(
+  "/campaigns/:id/attachments",
+  uploader(CAMPAIGN_TYPES, "Attach an image (JPG / PNG) or a PDF file.").single("file"),
+  async (req, res) => {
+    const c = await findCampaign(req, res);
+    if (!c) return;
+    if (!editable(c, res)) return;
+    if (!req.file) return res.status(400).json({ error: "Choose a file to attach." });
+    const used = c.attachments.reduce((n, a) => n + (a.size || 0), 0);
+    if (used + req.file.size > MAX_CAMPAIGN_BYTES) {
+      const mb = (MAX_CAMPAIGN_BYTES / 1024 / 1024).toFixed(0);
+      return res.status(400).json({ error: `Attachments come to more than ${mb} MB in total. Brevo refuses an email that large, so send a download link instead.` });
+    }
+    // Stored as uploaded: unlike a payment screenshot, a notice or circular has to stay readable.
+    const fileId = await saveFile(req.file, { kind: "campaign", campaign: String(c._id) });
+    c.attachments.push({ fileId, filename: req.file.originalname, contentType: req.file.mimetype, size: req.file.size });
+    await c.save();
+    res.status(201).json(campaignSummary(c));
+  }
+);
+
+router.delete("/campaigns/:id/attachments/:fileId", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c || !editable(c, res)) return;
+  const { fileId } = req.params;
+  if (!c.attachments.some((a) => String(a.fileId) === fileId)) return res.status(404).json({ error: "Not found." });
+  c.attachments = c.attachments.filter((a) => String(a.fileId) !== fileId);
+  await c.save();
+  await deleteFile(fileId);
+  res.json(campaignSummary(c));
+});
+
+// The attachment as the committee uploaded it, so they can check what they are about to send.
+router.get("/campaigns/:id/attachments/:fileId", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c) return;
+  const file = c.attachments.find((a) => String(a.fileId) === req.params.fileId);
+  if (!file) return res.status(404).json({ error: "Not found." });
+  await sendFile(file.fileId, res, file.filename);
+});
+
+router.post("/campaigns/:id/send", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c) return;
+  if (!mailEnabled) return res.status(400).json({ error: NO_MAIL });
+  if (!c.subject.trim()) return res.status(400).json({ error: "Write a subject before sending." });
+  if (!c.body.trim()) return res.status(400).json({ error: "Write the message before sending." });
+  if (!c.recipients.length) return res.status(400).json({ error: "Choose at least one participant to send to." });
+  if (c.status === "sending") return res.status(400).json({ error: "This email is already going out." });
+  const updated = await queueCampaign(c._id);
+  res.json(campaignSummary(updated, await mailQuota()));
+});
+
+router.post("/campaigns/:id/stop", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c) return;
+  const updated = await stopCampaign(c._id);
+  res.json(campaignSummary(updated, await mailQuota()));
+});
+
+router.delete("/campaigns/:id", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c) return;
+  if (c.status === "sending") return res.status(400).json({ error: "Stop the send before deleting this email." });
+  await Promise.all(c.attachments.map((a) => deleteFile(a.fileId)));
+  await c.deleteOne();
+  res.json({ ok: true });
 });
 
 export default router;

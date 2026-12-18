@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { Link, NavLink, Route, Routes } from "react-router-dom";
 import { api, store } from "../api.js";
 import Attendance from "./Attendance.jsx";
+import Compose from "./Compose.jsx";
 import Demo from "./Demo.jsx";
 import Payments from "./Payments.jsx";
 import Registrations from "./Registrations.jsx";
@@ -44,6 +45,7 @@ export default function Admin() {
             <NavLink to="/admin" end>Registrations</NavLink>
             <NavLink to="/admin/payments">Payments</NavLink>
             <NavLink to="/admin/attendance">Attendance</NavLink>
+            <NavLink to="/admin/email">Email</NavLink>
             <NavLink to="/admin/demo">Demo</NavLink>
             <NavLink to="/admin/settings">Payment &amp; settings</NavLink>
             <a href="/" target="_blank" rel="noopener">View site</a>
@@ -55,6 +57,7 @@ export default function Admin() {
         <Route index element={<Registrations call={call} token={token} />} />
         <Route path="payments" element={<Payments call={call} token={token} />} />
         <Route path="attendance" element={<Attendance call={call} token={token} />} />
+        <Route path="email" element={<Compose call={call} token={token} />} />
         <Route path="demo" element={<Demo call={call} />} />
         <Route path="settings" element={<Settings call={call} token={token} />} />
       </Routes>

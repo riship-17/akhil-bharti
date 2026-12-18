@@ -73,6 +73,15 @@ export async function sendFile(id, res, filename) {
   getBucket().openDownloadStream(_id).pipe(res);
 }
 
+// The whole file in memory, for attaching an upload to an email (see lib/campaign.js).
+// Campaign attachments are capped well under Brevo's per-file limit, so this stays small.
+export async function readFile(id) {
+  const _id = new mongoose.Types.ObjectId(String(id));
+  const chunks = [];
+  for await (const chunk of getBucket().openDownloadStream(_id)) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
 export function deleteFile(id) {
   if (!id) return Promise.resolve();
   return getBucket().delete(new mongoose.Types.ObjectId(String(id))).catch(() => {});
