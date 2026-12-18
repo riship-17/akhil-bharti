@@ -3,7 +3,7 @@ import rateLimit from "express-rate-limit";
 import { FEE, UPI, bankOf, designationText } from "../../../shared/constants.js";
 import { DemoRegistration, Registration, Settings } from "../models.js";
 import { sendFile } from "../lib/files.js";
-import { mailEnabled } from "../lib/mail.js";
+import { mailEnabled, sendPass } from "../lib/mail.js";
 import { certificateFilename, certificatePdf } from "../lib/certificate.js";
 import { passQrPng } from "../lib/pass.js";
 import { payeeOf, receiptFilename, receiptPdf } from "../lib/receipt.js";
@@ -90,6 +90,55 @@ router.get("/certificate/:token", passLimit, async (req, res) => {
     "Cache-Control": "private, no-store",
   });
   res.send(await certificatePdf(r, settings.certificate.signatories));
+});
+
+// ---- "Send me my QR code again" ----
+//
+// Participants are told to show their registration QR code at the gate, and many will have lost the
+// email by the morning of the conference. This lets them ask for it again from /my-qr with the two
+// things printed on every confirmation: their ABRSM registration number and the mobile number they
+// registered with. The pass only ever goes to the address on the registration, never to one typed in
+// here, so knowing someone else's number does not get you their pass.
+
+const qrLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 8,
+  message: { error: "Too many attempts. Please wait a few minutes, or call the registration desk." },
+});
+
+// Participants write their mobile number with spaces, +91, or a leading 0.
+const cleanMobile = (value) => String(value || "").replace(/\D/g, "").slice(-10);
+
+router.post("/my-qr", qrLimit, async (req, res) => {
+  const regNo = String(req.body?.regNo || "").trim().toUpperCase().replace(/\s+/g, "");
+  const mobile = cleanMobile(req.body?.mobile);
+  if (!regNo || mobile.length !== 10) {
+    return res.status(400).json({ error: "Enter your registration number and the 10-digit mobile number you registered with." });
+  }
+  if (!mailEnabled) {
+    return res.status(503).json({ error: "Email is not working just now. Please call the registration desk." });
+  }
+
+  // Matched on both, so a guessed registration number alone is not enough.
+  const r = await Registration.findOne({ regNo, mobile: new RegExp(`${mobile}$`) });
+  if (!r) {
+    return res.status(404).json({ error: "No registration matches that number and mobile. Check both, or call the registration desk." });
+  }
+  if (r.status !== "verified") {
+    return res.status(400).json({
+      error: r.status === "rejected"
+        ? "This registration was not confirmed. Please call the registration desk."
+        : "Your payment is still being checked, so the pass has not been issued yet. Please call the registration desk.",
+    });
+  }
+
+  // The same email an organiser sends, QR code and fee receipt included, to the registered address.
+  const { sent, error } = await sendPass(r, `${req.protocol}://${req.get("host")}`);
+  if (!sent) return res.status(502).json({ error: error || "Could not send the email. Please call the registration desk." });
+
+  // Only enough of the address to recognise it, so the page cannot be used to read someone's email.
+  const [name, domain] = r.email.split("@");
+  res.json({ ok: true, sentTo: `${name.slice(0, 2)}${"\u2022".repeat(Math.max(3, name.length - 2))}@${domain}` });
 });
 
 export default router;

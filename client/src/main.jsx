@@ -9,6 +9,7 @@ import Home from "./pages/Home.jsx";
 import Register from "./pages/Register.jsx";
 import Account from "./pages/Account.jsx";
 import { Forgot, Login, Reset, Signup } from "./pages/Auth.jsx";
+import MyQr from "./pages/MyQr.jsx";
 import Pass from "./pages/Pass.jsx";
 import Scan from "./pages/Scan.jsx";
 import Admin from "./admin/Admin.jsx";
@@ -35,6 +36,8 @@ function App() {
               <Route path="account" element={<RequireAuth><Account /></RequireAuth>} />
               <Route path="status" element={<Navigate to="/account" replace />} />
               <Route path="pass/:token" element={<Pass />} />
+              {/* Linked from the invitation email so participants can fetch a lost QR code themselves. */}
+              <Route path="my-qr" element={<MyQr />} />
             </Route>
             {/* The gate workers' scanning app, outside the public layout: full screen on a phone. */}
             <Route path="scan" element={<Scan />} />

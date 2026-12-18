@@ -173,14 +173,15 @@ function Editor({ id, call, token, onClose }) {
     }
   }
 
-  async function attach(file) {
-    if (!file) return;
+  async function attach(files) {
+    const chosen = [...(files || [])];
+    if (!chosen.length) return;
     const form = new FormData();
-    form.append("file", file);
+    chosen.forEach((f) => form.append("file", f));
     setBusy(true);
     setMsg("");
     try {
-      // Saved against the draft straight away, so the file survives a closed tab like the text does.
+      // Saved against the draft straight away, so the files survive a closed tab like the text does.
       if (dirty) await save();
       setC({ ...c, ...(await upload(`${path}/attachments`, form, { token })) });
     } catch (err) {
@@ -277,11 +278,13 @@ function Editor({ id, call, token, onClose }) {
         )}
         {!locked && (
           <>
-            <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy}
-              onChange={(e) => { attach(e.target.files?.[0]); e.target.value = ""; }} />
+            <input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy}
+              onChange={(e) => { attach(e.target.files); e.target.value = ""; }} />
             <p className="muted small">
-              JPG, PNG or PDF, up to 4 MB in total ({kb(used)} used). Every recipient gets their own copy of the file, so
-              keep it small — for anything bigger, put it on the website and send the link in the message instead.
+              JPG, PNG or PDF — pick several at once if you need to. Up to 10 files and 4 MB in total
+              ({kb(used)} used, {c.attachments.length} of 10 files). Every recipient gets their own copy of every
+              file, so keep them small — for anything bigger, put it on the website and send the link in the
+              message instead.
             </p>
           </>
         )}

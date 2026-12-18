@@ -757,6 +757,7 @@ router.delete("/settings/qr", async (req, res) => {
 // per-file limit so a campaign can never build a message the provider will reject.
 const MAX_CAMPAIGN_BYTES = 4 * 1024 * 1024;
 const CAMPAIGN_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+const MAX_CAMPAIGN_FILES = 10;
 
 async function findCampaign(req, res) {
   const c = mongoose.isValidObjectId(req.params.id) ? await Campaign.findById(req.params.id) : null;
@@ -825,20 +826,32 @@ router.patch("/campaigns/:id", async (req, res) => {
 
 router.post(
   "/campaigns/:id/attachments",
-  uploader(CAMPAIGN_TYPES, "Attach an image (JPG / PNG) or a PDF file.").single("file"),
+  // Several documents go up in one go: a circular, a programme and a map is a normal set to send.
+  uploader(CAMPAIGN_TYPES, "Attach images (JPG / PNG) or PDF files.", MAX_CAMPAIGN_FILES).array("file", MAX_CAMPAIGN_FILES),
   async (req, res) => {
     const c = await findCampaign(req, res);
     if (!c) return;
     if (!editable(c, res)) return;
-    if (!req.file) return res.status(400).json({ error: "Choose a file to attach." });
-    const used = c.attachments.reduce((n, a) => n + (a.size || 0), 0);
-    if (used + req.file.size > MAX_CAMPAIGN_BYTES) {
-      const mb = (MAX_CAMPAIGN_BYTES / 1024 / 1024).toFixed(0);
-      return res.status(400).json({ error: `Attachments come to more than ${mb} MB in total. Brevo refuses an email that large, so send a download link instead.` });
+    const files = req.files || [];
+    if (!files.length) return res.status(400).json({ error: "Choose a file to attach." });
+    if (c.attachments.length + files.length > MAX_CAMPAIGN_FILES) {
+      return res.status(400).json({ error: `An email can carry at most ${MAX_CAMPAIGN_FILES} attachments.` });
+    }
+    // Checked against the running total, so several files that are each small but large together are
+    // refused here rather than by Brevo halfway through a send.
+    let used = c.attachments.reduce((n, a) => n + (a.size || 0), 0);
+    for (const f of files) {
+      if (used + f.size > MAX_CAMPAIGN_BYTES) {
+        const mb = (MAX_CAMPAIGN_BYTES / 1024 / 1024).toFixed(0);
+        return res.status(400).json({ error: `Attachments come to more than ${mb} MB in total. Brevo refuses an email that large, so send a download link instead.` });
+      }
+      used += f.size;
     }
     // Stored as uploaded: unlike a payment screenshot, a notice or circular has to stay readable.
-    const fileId = await saveFile(req.file, { kind: "campaign", campaign: String(c._id) });
-    c.attachments.push({ fileId, filename: req.file.originalname, contentType: req.file.mimetype, size: req.file.size });
+    for (const f of files) {
+      const fileId = await saveFile(f, { kind: "campaign", campaign: String(c._id) });
+      c.attachments.push({ fileId, filename: f.originalname, contentType: f.mimetype, size: f.size });
+    }
     await c.save();
     res.status(201).json(campaignSummary(c));
   }
