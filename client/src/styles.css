@@ -405,3 +405,5 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .send-figures { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0 0 6px; font-size: 15px; }
 .send-figures b { font-size: 17px; }
 .send-figures .bad b { color: #a4000f; }
+.recipient-report { max-height: 300px; overflow-y: auto; margin: 8px 0; padding-left: 20px; font-size: 14.5px; line-height: 1.7; }
+.recipient-report li { margin: 0; }

@@ -105,6 +105,52 @@ function StatusText({ c }) {
 // How far a send has got. The three numbers are what an organiser watching a broadcast wants: how many
 // are in, how many bounced, and how many are still to go. `pending` comes from the server rather than
 // being worked out here, so it always agrees with what the queue will actually do next.
+// Who the email reached, in three lists. A conference-sized send is 2,500 names, so each list is behind a
+// summary rather than on the page, but it is the thing the committee is asked for afterwards, and the
+// whole lot downloads as a spreadsheet.
+function RecipientLists({ c, id, token }) {
+  const all = c.recipients || [];
+  const sent = all.filter((r) => r.sentAt);
+  const failed = all.filter((r) => r.error);
+  const waiting = all.filter((r) => !r.sentAt && !r.error);
+  const line = (r, extra) => (
+    <li key={r.email + (r.sentAt || "")}>
+      {r.name} <span className="muted">· {r.email}</span>{extra}
+    </li>
+  );
+  return (
+    <>
+      {failed.length > 0 && (
+        <details open={failed.length <= 20}>
+          <summary><b className="bad">{failed.length} failed</b> — these did not go out</summary>
+          <ul className="recipient-report">
+            {failed.map((r) => line(r, <> — <span className="bad">{r.error}</span></>))}
+          </ul>
+        </details>
+      )}
+      {sent.length > 0 && (
+        <details>
+          <summary><b>{sent.length} sent</b> — who received it</summary>
+          <ul className="recipient-report">
+            {sent.map((r) => line(r, <span className="muted"> · {at(r.sentAt)}</span>))}
+          </ul>
+        </details>
+      )}
+      {waiting.length > 0 && (
+        <details>
+          <summary><b>{waiting.length} remaining</b> — still to go</summary>
+          <ul className="recipient-report">{waiting.map((r) => line(r, null))}</ul>
+        </details>
+      )}
+      <p className="muted small">
+        <a href={`/api/admin/campaigns/${id}/recipients.csv?t=${encodeURIComponent(token)}`}>
+          Download the full list as a spreadsheet
+        </a>
+      </p>
+    </>
+  );
+}
+
 function SendProgress({ c }) {
   const done = c.sent + c.failed;
   const pct = c.total ? Math.round((done / c.total) * 100) : 0;
@@ -184,7 +230,8 @@ function Editor({ id, call, token, onClose }) {
     setMsg("");
     try {
       await save();
-      setC(await call(`${path}/send`, { method: "POST" }));
+      const d = await call(`${path}/send`, { method: "POST" });
+      setC((prev) => ({ ...prev, ...d }));
       setConfirm(false);
     } catch (err) {
       setMsg(err.message);
@@ -271,14 +318,7 @@ function Editor({ id, call, token, onClose }) {
             <button type="button" className="link" onClick={() => act("stop")}>Stop sending</button>
           )}
           {c.status === "stopped" && <button type="button" className="btn" onClick={() => act("send")}>Carry on sending</button>}
-          {c.failed > 0 && (
-            <details>
-              <summary>Who failed</summary>
-              <ul className="muted small">
-                {c.recipients.filter((r) => r.error).map((r) => <li key={r.email}>{r.name} ({r.email}) — {r.error}</li>)}
-              </ul>
-            </details>
-          )}
+          <RecipientLists c={c} id={id} token={token} />
         </section>
       )}
 

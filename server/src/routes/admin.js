@@ -877,6 +877,27 @@ router.get("/campaigns/:id/attachments/:fileId", async (req, res) => {
   await sendFile(file.fileId, res, file.filename);
 });
 
+// Who the email actually reached, for the committee's records: every recipient with the result and the
+// moment it went out. Downloaded with the token in the query, like the other exports, so it can be a
+// plain link.
+router.get("/campaigns/:id/recipients.csv", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c) return;
+  const rows = [...c.recipients].sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  sendCsv(
+    res,
+    `email-${String(c.subject || "untitled").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40) || "untitled"}`,
+    [
+      ["Name", (r) => r.name],
+      ["Email", (r) => r.email],
+      ["Result", (r) => (r.sentAt ? "Sent" : r.error ? "Failed" : "Not sent yet")],
+      ["Sent at", (r) => (r.sentAt ? istTime(r.sentAt) : "")],
+      ["Error", (r) => r.error || ""],
+    ],
+    rows
+  );
+});
+
 router.post("/campaigns/:id/send", async (req, res) => {
   const c = await findCampaign(req, res);
   if (!c) return;
