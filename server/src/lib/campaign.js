@@ -1,5 +1,7 @@
 import { Campaign } from "../models.js";
 import { readFile } from "./files.js";
+import { passQrPng, siteUrl } from "./pass.js";
+import { Registration } from "../models.js";
 import { isLimitError, mailQuota, sendCampaignEmail } from "./mail.js";
 
 // Committee emails composed in the organiser panel, sent one recipient at a time so each person gets
@@ -29,6 +31,7 @@ export function campaignSummary(c, quota) {
     subject: c.subject,
     body: c.body,
     status: c.status,
+    attachPass: Boolean(c.attachPass),
     attachments: c.attachments.map(({ fileId, filename, contentType, size }) => ({ fileId: String(fileId), filename, contentType, size })),
     total: c.recipients.length,
     sent,
@@ -41,6 +44,23 @@ export function campaignSummary(c, quota) {
     finishedAt: c.finishedAt,
     updatedAt: c.updatedAt,
     ...(quota ? { quota } : {}),
+  };
+}
+
+// One participant's registration QR code, as the PNG that goes on their email. A registration an
+// organiser confirmed but never emailed has a token with no issue date, and the gate turns such a pass
+// away, so it is issued here as sending the pass by email does.
+async function passAttachment(person, origin) {
+  const r = await Registration.findById(person.reg);
+  if (!r) throw new Error("This registration no longer exists.");
+  if (!r.pass?.token || !r.pass?.issuedAt) {
+    if (!r.pass?.token) r.set("pass.token", (await import("./pass.js")).newPassToken());
+    if (!r.pass?.issuedAt) r.set("pass.issuedAt", new Date());
+    await r.save();
+  }
+  return {
+    filename: `${r.regNo}-registration-qr.png`,
+    content: (await passQrPng(r.pass.token, siteUrl(origin))).toString("base64"),
   };
 }
 
@@ -57,9 +77,10 @@ async function loadAttachments(c) {
 
 // Starts or restarts a campaign. Recipients who already went out are left alone, so pressing send
 // again after a pause or a failure only tries the ones still waiting.
-export async function queueCampaign(id) {
+export async function queueCampaign(id, origin) {
   const c = await Campaign.findById(id);
   if (!c) return null;
+  if (origin) c.origin = origin;
   // A previous phase may have marked people failed; a fresh press should try them again.
   c.recipients.forEach((r) => {
     if (!r.sentAt) r.error = undefined;
@@ -115,7 +136,15 @@ async function runCampaign(id) {
       }
 
       try {
-        await sendCampaignEmail({ to: person.email, subject: c.subject, body: c.body, attachments });
+        // The shared files go to everybody; the QR code is this one participant's and nobody else's,
+        // so it is made here rather than with the others.
+        const mine = c.attachPass ? await passAttachment(person, c.origin) : null;
+        await sendCampaignEmail({
+          to: person.email,
+          subject: c.subject,
+          body: c.body,
+          attachments: mine ? [mine, ...attachments] : attachments,
+        });
         person.sentAt = new Date();
       } catch (err) {
         if (isLimitError(err.message)) {

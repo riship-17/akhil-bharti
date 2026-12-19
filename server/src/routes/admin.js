@@ -833,9 +833,10 @@ router.get("/campaigns/:id", async (req, res) => {
 router.patch("/campaigns/:id", async (req, res) => {
   const c = await findCampaign(req, res);
   if (!c || !editable(c, res)) return;
-  const { subject, body, recipientIds } = req.body || {};
+  const { subject, body, recipientIds, attachPass } = req.body || {};
   if (subject !== undefined) c.subject = String(subject).slice(0, 200);
   if (body !== undefined) c.body = String(body).slice(0, 20000);
+  if (attachPass !== undefined) c.attachPass = Boolean(attachPass);
   if (recipientIds !== undefined) {
     if (!Array.isArray(recipientIds)) return res.status(400).json({ error: "Choose the people to send to." });
     const ids = [...new Set(recipientIds.filter((id) => mongoose.isValidObjectId(id)).map(String))];
@@ -932,7 +933,7 @@ router.post("/campaigns/:id/send", async (req, res) => {
   if (!c.body.trim()) return res.status(400).json({ error: "Write the message before sending." });
   if (!c.recipients.length) return res.status(400).json({ error: "Choose at least one participant to send to." });
   if (c.status === "sending") return res.status(400).json({ error: "This email is already going out." });
-  const updated = await queueCampaign(c._id);
+  const updated = await queueCampaign(c._id, originOf(req));
   res.json(campaignSummary(updated, await mailQuota()));
 });
 

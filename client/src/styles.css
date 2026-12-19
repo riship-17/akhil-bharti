@@ -458,3 +458,6 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .ref-list li:last-child { border-bottom: 0; }
 .ref-url { font-family: ui-monospace, Menlo, monospace; font-size: 13.5px; color: var(--accent); word-break: break-all; }
 @media (max-width: 900px) { .setup-grid { grid-template-columns: 1fr; } }
+.attach-pass { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; cursor: pointer; }
+.attach-pass input { width: auto; margin: 3px 0 0; flex: none; }
+.attach-pass span { display: flex; flex-direction: column; gap: 2px; }

@@ -274,6 +274,11 @@ const campaignSchema = new mongoose.Schema(
         error: String,
       },
     ],
+    // Each recipient gets their own registration QR code attached, generated as the email is built.
+    // This is what makes a campaign a mailing of 2,500 different attachments rather than one shared file.
+    attachPass: { type: Boolean, default: false },
+    // The site address links and QR codes are built from, taken from the request that started the send.
+    origin: String,
     status: { type: String, enum: ["draft", "sending", "paused", "sent", "stopped"], default: "draft", index: true },
     // Set while a phase waits for room in the rolling 24 hours, or for Brevo's own limit.
     waitingUntil: Date,

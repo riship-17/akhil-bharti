@@ -182,6 +182,7 @@ function Editor({ id, call, token, onClose }) {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [attachPass, setAttachPass] = useState(false);
 
   const path = `/admin/campaigns/${id}`;
   const locked = c && c.status !== "draft" && c.status !== "stopped";
@@ -197,6 +198,7 @@ function Editor({ id, call, token, onClose }) {
             setSubject(d.subject);
             setBody(d.body);
             setChosen(new Set(d.recipients.map((r) => String(r.reg))));
+            setAttachPass(Boolean(d.attachPass));
           }
           if (d.status === "sending") timer = setTimeout(load, 3000);
           else if (d.status === "paused") timer = setTimeout(load, 60000);
@@ -208,7 +210,7 @@ function Editor({ id, call, token, onClose }) {
 
   async function save(extra = {}) {
     setMsg("");
-    const d = await call(path, { method: "PATCH", body: { subject, body, recipientIds: [...chosen], ...extra } });
+    const d = await call(path, { method: "PATCH", body: { subject, body, recipientIds: [...chosen], attachPass, ...extra } });
     setC((prev) => ({ ...prev, ...d }));
     setDirty(false);
     return d;
@@ -339,6 +341,17 @@ function Editor({ id, call, token, onClose }) {
 
       <section className="panel">
         <h2>Attachments</h2>
+        <label className="attach-pass">
+          <input type="checkbox" checked={attachPass} disabled={locked}
+            onChange={(e) => { setAttachPass(e.target.checked); setDirty(true); }} />
+          <span>
+            <b>Attach each person&apos;s own registration QR code</b>
+            <span className="muted small">
+              Every recipient gets their own code as a PNG, named after their registration number — not a
+              shared file. This is what to use for sending participants the code they show at the gate.
+            </span>
+          </span>
+        </label>
         {c.attachments.length > 0 && (
           <ul className="muted small">
             {c.attachments.map((a) => (
@@ -374,7 +387,8 @@ function Editor({ id, call, token, onClose }) {
             <div className="broadcast-confirm">
               <p>
                 Send “{subject || "(no subject)"}” to <b>{chosen.size}</b> {chosen.size === 1 ? "participant" : "participants"}
-                {c.attachments.length > 0 && <> with {c.attachments.length} attachment{c.attachments.length > 1 ? "s" : ""}</>}?
+                {attachPass && <> with each person&apos;s own QR code</>}
+                {c.attachments.length > 0 && <>{attachPass ? " and" : " with"} {c.attachments.length} shared attachment{c.attachments.length > 1 ? "s" : ""}</>}?
               </p>
               <button type="button" className="btn" disabled={busy} onClick={send}>{busy ? "Starting…" : "Yes, send it"}</button>
               <button type="button" className="link" onClick={() => setConfirm(false)}>Cancel</button>
