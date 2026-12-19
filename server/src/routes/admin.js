@@ -547,7 +547,10 @@ const notArrivedFilter = { status: "verified", "checkIn.at": null };
 const arrivedFilter = { "checkIn.at": { $ne: null } };
 
 function attendanceFilter({ view, district, q }) {
-  const filter = { ...(view === "not-arrived" ? notArrivedFilter : arrivedFilter) };
+  // "all" is the master list the registration desk works from: every confirmed participant, whether or
+  // not they have arrived. The other two views are the two halves of it.
+  const base = view === "all" ? { status: "verified" } : view === "not-arrived" ? notArrivedFilter : arrivedFilter;
+  const filter = { ...base };
   if (district) filter.district = String(district);
   const term = String(q || "").trim();
   if (term) {
@@ -585,7 +588,7 @@ router.get("/attendance", async (req, res) => {
       { $sort: { arrived: -1, _id: 1 } },
     ]),
     Registration.find(filter, ATTENDANCE_FIELDS)
-      .sort(req.query.view === "not-arrived" ? { fullName: 1 } : { "checkIn.at": -1 })
+      .sort(req.query.view === "arrived" ? { "checkIn.at": -1 } : { fullName: 1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
@@ -610,7 +613,7 @@ router.get("/attendance", async (req, res) => {
 router.get("/attendance/export.csv", async (req, res) => {
   const notArrived = req.query.view === "not-arrived";
   const rows = await Registration.find(attendanceFilter(req.query), ATTENDANCE_FIELDS)
-    .sort(notArrived ? { fullName: 1 } : { "checkIn.at": 1 })
+    .sort(req.query.view === "arrived" ? { "checkIn.at": 1 } : { fullName: 1 })
     .lean();
   const cols = [
     ["Reg No", (r) => r.regNo],

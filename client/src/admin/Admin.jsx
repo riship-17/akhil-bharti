@@ -4,6 +4,7 @@ import { api, store } from "../api.js";
 import Attendance from "./Attendance.jsx";
 import Compose from "./Compose.jsx";
 import Demo from "./Demo.jsx";
+import Desk from "./Desk.jsx";
 import Payments from "./Payments.jsx";
 import Registrations from "./Registrations.jsx";
 import Settings from "./Settings.jsx";
@@ -44,6 +45,7 @@ export default function Admin() {
           <nav className="admin-nav">
             <NavLink to="/admin" end>Registrations</NavLink>
             <NavLink to="/admin/payments">Payments</NavLink>
+            <NavLink to="/admin/desk">Desk</NavLink>
             <NavLink to="/admin/attendance">Attendance</NavLink>
             <NavLink to="/admin/email">Email</NavLink>
             <NavLink to="/admin/demo">Demo</NavLink>
@@ -56,6 +58,7 @@ export default function Admin() {
       <Routes>
         <Route index element={<Registrations call={call} token={token} />} />
         <Route path="payments" element={<Payments call={call} token={token} />} />
+        <Route path="desk" element={<Desk call={call} token={token} />} />
         <Route path="attendance" element={<Attendance call={call} token={token} />} />
         <Route path="email" element={<Compose call={call} token={token} />} />
         <Route path="demo" element={<Demo call={call} />} />
