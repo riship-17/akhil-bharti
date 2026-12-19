@@ -9,6 +9,7 @@ import { Campaign, DemoRegistration, Payment, Registration, Scanner, Settings, U
 import { cleanUtr, validEmail, validateUtr } from "../../../shared/validate.js";
 import { deleteFile, saveFile, sendFile, uploader } from "../lib/files.js";
 import { campaignSummary, queueCampaign, stopCampaign } from "../lib/campaign.js";
+import { deskMode, joinNetwork, networkState } from "../lib/network.js";
 import { mailEnabled, mailQuota, notify, sendCertificate, sendPass } from "../lib/mail.js";
 import { bulkStatus, ensurePassToken, queueBulk, stopBulk } from "../lib/bulk.js";
 import { certificateFilename, certificatePdf } from "../lib/certificate.js";
@@ -949,6 +950,49 @@ router.delete("/campaigns/:id", async (req, res) => {
   await Promise.all(c.attachments.map((a) => deleteFile(a.fileId)));
   await c.deleteOne();
   res.json({ ok: true });
+});
+
+// ---- The desk laptop's own wifi (see lib/network.js) ----
+//
+// Only when DESK_MODE is set, which is how the laptop at the venue is started. A hosted deploy answers
+// 404 here, so nothing can ask the production server to change its network.
+
+const PORT = process.env.PORT || 5050;
+const scheme = process.env.SSL_CERT ? "https" : "http";
+
+router.get("/network", async (req, res) => {
+  if (!deskMode) return res.status(404).json({ error: "Not the desk laptop." });
+  const state = await networkState();
+  res.json({
+    ...state,
+    // What a worker types into a phone, built from whichever address it is reachable on now.
+    urls: state.addresses.map((a) => ({ ...a, scan: `${scheme}://${a.address}:${PORT}/scan` })),
+  });
+});
+
+// The same address as a QR code, so re-pointing twenty phones after a hotspot change is scanning this
+// off the laptop screen rather than twenty people typing an IP address correctly.
+router.get("/network/qr.png", async (req, res) => {
+  if (!deskMode) return res.status(404).end();
+  const [first] = (await networkState()).addresses;
+  if (!first) return res.status(404).end();
+  const { default: QRCode } = await import("qrcode");
+  res.set({ "Content-Type": "image/png", "Cache-Control": "no-store" });
+  res.send(await QRCode.toBuffer(`${scheme}://${first.address}:${PORT}/scan`, { width: 420, margin: 2 }));
+});
+
+router.post("/network/join", async (req, res) => {
+  if (!deskMode) return res.status(404).json({ error: "Not the desk laptop." });
+  const ssid = String(req.body?.ssid || "").trim();
+  if (!ssid) return res.status(400).json({ error: "Choose a network to join." });
+  try {
+    const out = await joinNetwork(ssid, req.body?.password);
+    // The address changes with the network, so the new one is read after a moment rather than guessed.
+    await new Promise((r) => setTimeout(r, 4000));
+    res.json({ ...out, ...(await networkState()) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 export default router;

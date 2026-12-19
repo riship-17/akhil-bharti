@@ -65,6 +65,8 @@ export default function Desk({ call, token }) {
         </p>
       )}
 
+      <Network call={call} />
+
       <Phones call={call} tick={tick} refresh={refresh} />
 
       {summary && <ResetArrivals call={call} arrived={summary.arrived} refresh={refresh} />}
@@ -149,6 +151,98 @@ function ResetArrivals({ call, arrived, refresh }) {
           {arrived ? `Clear all ${arrived} arrivals…` : "Nothing to clear"}
         </button>
       )}
+    </section>
+  );
+}
+
+// The laptop's own network. Two phones take turns providing the hotspot that the twenty scanners sit
+// on, and moving between them changes the laptop's address, which is the thing that quietly breaks the
+// gate: every phone is pointed at the old one. So this shows the address the phones must use, as a QR
+// code they can scan rather than type, and lets the laptop be moved between networks it already knows.
+//
+// It cannot list the networks in range. macOS removed the tool that did it and now gates SSIDs behind
+// Location Services, so what is offered is the networks this Mac has joined before -- which is enough
+// once both hotspot phones have been joined by hand once.
+function Network({ call }) {
+  const [net, setNet] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [password, setPassword] = useState("");
+  const [chosen, setChosen] = useState("");
+  const [stamp, setStamp] = useState(Date.now());
+
+  const load = useCallback(() => {
+    call("/admin/network")
+      .then((d) => { setNet(d); setStamp(Date.now()); })
+      .catch((err) => setNet(err.status === 404 ? { off: true } : null));
+  }, [call]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function join() {
+    setBusy(true);
+    setMsg("");
+    try {
+      const d = await call("/admin/network/join", { method: "POST", body: { ssid: chosen, password } });
+      setNet(d);
+      setStamp(Date.now());
+      setPassword("");
+      setMsg(`Now on ${d.ssid || chosen}. Check the address below — if it has changed, every phone has to be pointed at the new one.`);
+    } catch (err) {
+      setMsg(err.message);
+    }
+    setBusy(false);
+  }
+
+  if (!net || net.off) return null;
+
+  return (
+    <section className="panel">
+      <div className="admin-head">
+        <h2>Network &amp; phone address</h2>
+        <button type="button" className="link" onClick={load}>Refresh</button>
+      </div>
+
+      <div className="net-grid">
+        <div>
+          <p className="muted small">The phones open this address. If it changes, they all have to be re-pointed.</p>
+          {net.urls?.length ? (
+            <ul className="net-urls">
+              {net.urls.map((u) => (
+                <li key={u.address}><b>{u.scan}</b> <span className="muted small">({u.device})</span></li>
+              ))}
+            </ul>
+          ) : (
+            <p className="field-error">This laptop has no network address — the phones cannot reach it.</p>
+          )}
+          <p className="muted small">
+            Currently on <b>{net.ssid || "an unknown network"}</b>{net.device && <> via {net.device}</>}.
+          </p>
+
+          <label className="field-label" htmlFor="ssid"><span className="field-en">Move to another network</span></label>
+          <div className="net-join">
+            <select id="ssid" value={chosen} onChange={(e) => setChosen(e.target.value)}>
+              <option value="">Choose a known network…</option>
+              {(net.known || []).map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+            <input type="password" placeholder="Password (only if it asks)" value={password}
+              onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
+            <button type="button" className="btn small" disabled={busy || !chosen} onClick={join}>
+              {busy ? "Joining…" : "Join"}
+            </button>
+          </div>
+          <p className="muted small">
+            Only networks this laptop has joined before are listed; macOS no longer lets a program see the
+            ones in range. Join each hotspot phone once by hand and both appear here from then on.
+          </p>
+          {msg && <p className={msg.startsWith("Now on") ? "muted small" : "field-error"}>{msg}</p>}
+        </div>
+
+        <div className="net-qr">
+          <img src={`/api/admin/network/qr.png?v=${stamp}`} alt="QR code of the scanning address" width="200" height="200" />
+          <p className="muted small">Point a phone&apos;s camera at this to open the scanner.</p>
+        </div>
+      </div>
     </section>
   );
 }

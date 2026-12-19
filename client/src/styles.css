@@ -436,3 +436,13 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .phone-add input { width: 320px; padding: 7px 11px; font-size: 14.5px; }
 .reset-panel .broadcast-confirm input { width: 160px; padding: 7px 11px; margin-right: 8px; }
 .link.danger { color: #a4000f; }
+/* Desk laptop: its own network and the address the phones use. */
+.net-grid { display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: start; }
+.net-urls { list-style: none; margin: 6px 0 10px; padding: 0; font-size: 15px; }
+.net-urls b { font-family: ui-monospace, Menlo, monospace; }
+.net-join { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.net-join select, .net-join input { padding: 7px 11px; font-size: 14.5px; }
+.net-join input { width: 220px; }
+.net-qr { text-align: center; max-width: 220px; }
+.net-qr img { background: #fff; padding: 8px; border: 1px solid var(--line); }
+@media (max-width: 900px) { .net-grid { grid-template-columns: 1fr; } }
