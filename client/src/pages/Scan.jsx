@@ -232,8 +232,10 @@ function Gate({ session, signOut }) {
     (async () => {
       const have = await rosterInfo();
       if (!cancelled) setRoster(have);
-      const stale = !have.at || Date.now() - new Date(have.at).getTime() > 4 * 60 * 60 * 1000;
-      if (!stale) return;
+      // Always fetched when the app opens, never only when the stored copy looks old. The copy on the
+      // phone can be from a different list altogether -- a rehearsal, another server, last year -- and
+      // an hours-based check cannot tell. It is a few hundred kilobytes once per sign-in, and if the
+      // request fails the copy already on the phone carries on being used.
       try {
         const d = await call("/scan/roster");
         await saveRoster(d.items, d.at);

@@ -34,11 +34,17 @@ function open() {
   });
 }
 
+// A miss has to come back as undefined, not as the request that missed. `request.result` is undefined
+// when a key is not in the store, so reading it with `??` hands back the IDBRequest itself, which is
+// an object and therefore truthy: a pass the phone had never heard of then looked like a row with no
+// fields set, and the gate told a real participant their pass had not been issued.
+const valueOf = (r) => (typeof IDBRequest !== "undefined" && r instanceof IDBRequest ? r.result : r);
+
 function tx(db, store, mode, fn) {
   return new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
     const result = fn(t.objectStore(store));
-    t.oncomplete = () => resolve(result?.result ?? result);
+    t.oncomplete = () => resolve(valueOf(result));
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
   });
