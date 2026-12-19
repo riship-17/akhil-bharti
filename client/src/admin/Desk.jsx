@@ -65,6 +65,8 @@ export default function Desk({ call, token }) {
         </p>
       )}
 
+      <Phones call={call} tick={tick} refresh={refresh} />
+
       <div className="desk-board">
         <Panel
           call={call} tick={tick} view="all"
@@ -89,6 +91,96 @@ export default function Desk({ call, token }) {
         />
       </div>
     </div>
+  );
+}
+
+// Which phones are actually working. A scanner's app asks the server how it is doing every minute, so a
+// phone heard from in the last two minutes is on the wifi and scanning; one that has gone quiet has lost
+// the network, been locked, or the worker has wandered off with it. Worth knowing before a queue builds
+// at a table nobody is covering.
+const ONLINE_MS = 2 * 60 * 1000;
+
+function Phones({ call, tick, refresh }) {
+  const [items, setItems] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    call("/admin/scanners").then((d) => setItems(d.items)).catch((e) => setMsg(e.message));
+  }, [call, tick]);
+
+  async function act(path, opts) {
+    setBusy(true);
+    setMsg("");
+    try {
+      const d = await call(path, opts);
+      setItems(d.items);
+      refresh();
+    } catch (err) {
+      setMsg(err.message);
+    }
+    setBusy(false);
+  }
+
+  const now = Date.now();
+  const online = (items || []).filter((s) => s.active && s.lastSeenAt && now - new Date(s.lastSeenAt).getTime() < ONLINE_MS);
+
+  return (
+    <section className="panel">
+      <div className="admin-head">
+        <h2>
+          Scanning phones
+          {items && <span className="desk-count">{online.length} of {items.filter((s) => s.active).length} online</span>}
+        </h2>
+        <button type="button" className="link" onClick={refresh}>Refresh</button>
+      </div>
+      <p className="muted small">
+        A phone counts as online if it has reported in within the last two minutes. The app checks in every
+        minute while it is open, so a phone that drops off here has lost the wifi or been locked.
+      </p>
+      {msg && <p className="field-error">{msg}</p>}
+
+      {!items ? (
+        <p className="muted">Loading…</p>
+      ) : !items.length ? (
+        <p className="muted">No scanning codes yet. Make the day&apos;s set below.</p>
+      ) : (
+        <ul className="phone-list">
+          {items.map((s) => {
+            const live = s.active && s.lastSeenAt && now - new Date(s.lastSeenAt).getTime() < ONLINE_MS;
+            return (
+              <li key={s._id}>
+                <span className={`dot ${!s.active ? "off" : live ? "on" : "idle"}`} aria-hidden="true" />
+                <div className="desk-person">
+                  <b>{s.name}</b>
+                  <span className="muted small">
+                    code <b>{s.code}</b> · {s.count} scanned ·{" "}
+                    {!s.active ? "turned off" : live ? "online now" : s.lastSeenAt ? `last seen ${at(s.lastSeenAt)}` : "never signed in"}
+                  </span>
+                </div>
+                <button type="button" className="link" disabled={busy}
+                  onClick={() => act(`/admin/scanners/${s._id}`, { method: "PATCH", body: { active: !s.active } })}>
+                  {s.active ? "Turn off" : "Turn on"}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <div className="phone-add">
+        <input placeholder="Name for one phone, e.g. Table 3 · Worker B" value={name} onChange={(e) => setName(e.target.value)} />
+        <button type="button" className="btn small" disabled={busy || !name.trim()}
+          onClick={() => act("/admin/scanners", { method: "POST", body: { name } }).then(() => setName(""))}>
+          Add phone
+        </button>
+        <button type="button" className="link" disabled={busy}
+          onClick={() => act("/admin/scanners", { method: "POST", body: { count: 20, prefix: "Table" } })}>
+          Make 20 codes for the day
+        </button>
+      </div>
+    </section>
   );
 }
 

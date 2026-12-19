@@ -424,3 +424,13 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .desk-tag.in { background: #1f7a34; color: #fff; }
 .btn.small { padding: 5px 10px; font-size: 14px; }
 @media (max-width: 1100px) { .desk-board { grid-template-columns: 1fr; } }
+/* Registration desk: which scanning phones are online. */
+.phone-list { list-style: none; margin: 10px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 2px 18px; }
+.phone-list li { display: flex; align-items: center; gap: 10px; padding: 7px 2px; border-bottom: 1px solid var(--line); }
+.phone-list .desk-person { flex: 1; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--line); }
+.dot.on { background: #1f7a34; box-shadow: 0 0 0 3px rgba(31,122,52,0.18); }
+.dot.idle { background: #b8860b; }
+.dot.off { background: #a4000f; }
+.phone-add { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.phone-add input { width: 320px; padding: 7px 11px; font-size: 14.5px; }

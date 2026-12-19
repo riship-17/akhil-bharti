@@ -64,4 +64,17 @@ startBulkScheduler();
 const { startCampaignScheduler } = await import("./lib/campaign.js");
 startCampaignScheduler();
 const port = Number(process.env.PORT) || 5050;
-app.listen(port, () => console.log(`API ready on http://localhost:${port}`));
+
+// On the day the venue wifi is its own island: a laptop runs this and the workers' phones scan against
+// it. A phone will not open its camera on a plain http:// address -- browsers only hand the camera to a
+// secure context -- so for that setup the server is given a certificate and serves https instead. A
+// self-signed one is enough: each phone accepts the warning once and the camera then works.
+// Set SSL_KEY and SSL_CERT to use it. With neither (a normal hosted deploy) nothing changes.
+const { SSL_KEY, SSL_CERT } = process.env;
+if (SSL_KEY && SSL_CERT) {
+  const [{ createServer }, { readFileSync }] = await Promise.all([import("node:https"), import("node:fs")]);
+  createServer({ key: readFileSync(SSL_KEY), cert: readFileSync(SSL_CERT) }, app)
+    .listen(port, () => console.log(`API ready on https://localhost:${port} (TLS)`));
+} else {
+  app.listen(port, () => console.log(`API ready on http://localhost:${port}`));
+}
