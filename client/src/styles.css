@@ -446,3 +446,15 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .net-qr { text-align: center; max-width: 220px; }
 .net-qr img { background: #fff; padding: 8px; border: 1px solid var(--line); }
 @media (max-width: 900px) { .net-grid { grid-template-columns: 1fr; } }
+
+/* Desk: getting a phone scanning, and the day's reference. */
+.setup-panel { border-left: 4px solid var(--accent); }
+.setup-grid { display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: start; }
+.setup-steps { margin: 8px 0 12px; padding-left: 22px; font-size: 15px; line-height: 1.75; }
+.setup-steps li { margin-bottom: 6px; }
+.setup-url { font-family: ui-monospace, Menlo, monospace; font-size: 15.5px; background: var(--bg); border: 1px solid var(--line); padding: 8px 12px; display: inline-block; margin: 4px 0; }
+.ref-list { list-style: none; margin: 8px 0 20px; padding: 0; }
+.ref-list li { display: flex; flex-direction: column; gap: 2px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.ref-list li:last-child { border-bottom: 0; }
+.ref-url { font-family: ui-monospace, Menlo, monospace; font-size: 13.5px; color: var(--accent); word-break: break-all; }
+@media (max-width: 900px) { .setup-grid { grid-template-columns: 1fr; } }

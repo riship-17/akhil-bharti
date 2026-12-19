@@ -960,13 +960,20 @@ router.delete("/campaigns/:id", async (req, res) => {
 const PORT = process.env.PORT || 5050;
 const scheme = process.env.SSL_CERT ? "https" : "http";
 
+// The desk is worked from a plain http://localhost page on the laptop, which is convenient there and
+// useless to a phone: a camera is only given to a secure address. So the laptop runs a second time with
+// a certificate, and SCAN_ORIGIN tells this one where that is. Without it the address is this server's
+// own, which is right for a single hosted deploy and wrong for the two-process desk setup.
+const scanOrigin = (process.env.SCAN_ORIGIN || "").replace(/\/+$/, "");
+const scanUrlFor = (address) => (scanOrigin ? `${scanOrigin}/scan` : `${scheme}://${address}:${PORT}/scan`);
+
 router.get("/network", async (req, res) => {
   if (!deskMode) return res.status(404).json({ error: "Not the desk laptop." });
   const state = await networkState();
   res.json({
     ...state,
     // What a worker types into a phone, built from whichever address it is reachable on now.
-    urls: state.addresses.map((a) => ({ ...a, scan: `${scheme}://${a.address}:${PORT}/scan` })),
+    urls: state.addresses.map((a) => ({ ...a, scan: scanUrlFor(a.address) })),
   });
 });
 
@@ -978,7 +985,7 @@ router.get("/network/qr.png", async (req, res) => {
   if (!first) return res.status(404).end();
   const { default: QRCode } = await import("qrcode");
   res.set({ "Content-Type": "image/png", "Cache-Control": "no-store" });
-  res.send(await QRCode.toBuffer(`${scheme}://${first.address}:${PORT}/scan`, { width: 420, margin: 2 }));
+  res.send(await QRCode.toBuffer(scanUrlFor(first.address), { width: 420, margin: 2 }));
 });
 
 router.post("/network/join", async (req, res) => {

@@ -65,11 +65,9 @@ export default function Desk({ call, token }) {
         </p>
       )}
 
-      <Network call={call} />
+      <SetupPhone call={call} />
 
       <Phones call={call} tick={tick} refresh={refresh} />
-
-      {summary && <ResetArrivals call={call} arrived={summary.arrived} refresh={refresh} />}
 
       <div className="desk-board">
         <Panel
@@ -94,6 +92,12 @@ export default function Desk({ call, token }) {
           showTime
         />
       </div>
+
+      <Reference call={call} />
+
+      <Network call={call} />
+
+      {summary && <ResetArrivals call={call} arrived={summary.arrived} refresh={refresh} />}
     </div>
   );
 }
@@ -155,6 +159,121 @@ function ResetArrivals({ call, arrived, refresh }) {
   );
 }
 
+// Getting a worker's phone scanning. Twenty people typing an IP address correctly is twenty chances to
+// get it wrong, so the address is on the screen as a QR code: point the phone's camera at the laptop
+// and it opens. The certificate warning that follows is expected and has to be accepted once.
+function SetupPhone({ call }) {
+  const [net, setNet] = useState(null);
+  const [stamp] = useState(Date.now());
+
+  useEffect(() => {
+    call("/admin/network").then(setNet).catch(() => setNet(null));
+  }, [call]);
+
+  const url = net?.urls?.[0]?.scan || `${window.location.origin}/scan`;
+  const onLocalhost = /localhost|127\.0\.0\.1/.test(url);
+  // A phone is only given its camera on a secure address, so an http:// one that is not localhost will
+  // load the page and then refuse to scan — worth saying before twenty phones are set up on it.
+  const insecure = url.startsWith("http://") && !onLocalhost;
+
+  return (
+    <section className="panel setup-panel">
+      <h2>Set up a scanning phone</h2>
+      <div className="setup-grid">
+        <div>
+          <ol className="setup-steps">
+            <li><b>Point the phone&apos;s camera at the code</b> and open the link it offers.</li>
+            <li>
+              <b>Accept the security warning.</b> It appears because this laptop uses its own certificate,
+              not one bought from the internet. On Android tap <i>Advanced</i> then <i>Proceed</i>; on an
+              iPhone tap <i>Show Details</i> then <i>visit this website</i>. It is asked once per phone.
+            </li>
+            <li><b>Enter the worker&apos;s scanning code</b> from the list below. Each worker uses their own.</li>
+            <li>Check the camera opens, then scan one real pass before the gate opens.</li>
+          </ol>
+          <p className="muted small">
+            If the camera will not open, the phone is on <code>http</code> rather than <code>https</code> —
+            browsers only give the camera to a secure address. Use exactly the address below.
+          </p>
+          <p className="setup-url"><b>{url}</b></p>
+          {insecure && (
+            <p className="field-error">
+              This address is <code>http</code>, so phones will load the page but refuse the camera. The
+              scanner has to be served over <code>https</code> — start the laptop&apos;s second instance with
+              a certificate and set SCAN_ORIGIN to it.
+            </p>
+          )}
+          {onLocalhost && (
+            <p className="field-error">
+              This is a localhost address, which only works on this laptop. Phones need the laptop&apos;s
+              network address — check the Network panel below.
+            </p>
+          )}
+        </div>
+        <div className="net-qr">
+          <img src={`/api/admin/network/qr.png?v=${stamp}`} alt="QR code that opens the scanner" width="220" height="220"
+            onError={(e) => { e.currentTarget.style.display = "none"; }} />
+          <p className="muted small">Scan to open the scanner</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// Everything the desk might need to look up on the day, in one place, so nobody has to remember which
+// page does what or go hunting for a link while somebody waits.
+function Reference({ call }) {
+  const [net, setNet] = useState(null);
+  useEffect(() => { call("/admin/network").then(setNet).catch(() => setNet(null)); }, [call]);
+  const base = net?.urls?.[0] ? `${net.urls[0].scan.replace(/\/scan$/, "")}` : window.location.origin;
+
+  const links = [
+    ["Scanner", `${base}/scan`, "What the workers' phones open. Needs a scanning code; each worker has their own."],
+    ["Participant's own QR code", `${base}/my-qr`, "For anyone who arrives without their code. They enter the mobile number they registered with and it appears on their screen. Send people here rather than looking them up yourself."],
+    ["This desk board", `${window.location.origin}/admin/desk`, "The three lists, the phones, and the reset. Keep it open all day."],
+    ["Registrations", `${window.location.origin}/admin`, "The full record: payments, status, notes. Use it to confirm somebody who registered on the day."],
+    ["Attendance", `${window.location.origin}/admin/attendance`, "Arrivals by hour, by district and by worker, with a CSV export for afterwards."],
+  ];
+
+  const results = [
+    ["Green, with a name", "Checked in. Hand over the kit."],
+    ["ALREADY SCANNED", "That pass has been used. Either they have already collected, or somebody is using their code. Check the name and time shown."],
+    ["NOT CONFIRMED", "The registration exists but the payment was never confirmed. Send them to the organiser desk."],
+    ["PASS NOT ISSUED", "Confirmed, but no pass was ever issued. The organiser desk can issue one from Registrations."],
+    ["NOT RECOGNISED", "Not a conference QR code at all, or a pass from a different event. Look them up by name instead."],
+  ];
+
+  return (
+    <section className="panel">
+      <h2>Links and what they do</h2>
+      <ul className="ref-list">
+        {links.map(([name, href, what]) => (
+          <li key={name}>
+            <a href={href} target="_blank" rel="noopener"><b>{name}</b></a>
+            <span className="ref-url">{href}</span>
+            <span className="muted small">{what}</span>
+          </li>
+        ))}
+      </ul>
+
+      <h2>What the scanner's screens mean</h2>
+      <ul className="ref-list">
+        {results.map(([what, means]) => (
+          <li key={what}><b>{what}</b><span className="muted small">{means}</span></li>
+        ))}
+      </ul>
+
+      <h2>If something goes wrong</h2>
+      <ul className="ref-list">
+        <li><b>A pass will not scan</b><span className="muted small">Use the search in the scanner app to find them by name, registration number or mobile, and check them in by hand. It does not need the QR code.</span></li>
+        <li><b>Scanned the wrong person</b><span className="muted small">The worker can undo their own scan within ten minutes. After that, use <i>Move back</i> on this page.</span></li>
+        <li><b>A phone drops off the list above</b><span className="muted small">It has lost the hotspot or been locked. Scans it already took are held on the phone and sent when it reconnects, so nothing is lost — but it cannot check anyone in meanwhile.</span></li>
+        <li><b>Everything stops</b><span className="muted small">The laptop is the server. Check it is awake, on the hotspot, and that the address above still matches what the phones are using.</span></li>
+      </ul>
+    </section>
+  );
+}
+
 // The laptop's own network. Two phones take turns providing the hotspot that the twenty scanners sit
 // on, and moving between them changes the laptop's address, which is the thing that quietly breaks the
 // gate: every phone is pointed at the old one. So this shows the address the phones must use, as a QR
@@ -169,11 +288,10 @@ function Network({ call }) {
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState("");
   const [chosen, setChosen] = useState("");
-  const [stamp, setStamp] = useState(Date.now());
 
   const load = useCallback(() => {
     call("/admin/network")
-      .then((d) => { setNet(d); setStamp(Date.now()); })
+      .then(setNet)
       .catch((err) => setNet(err.status === 404 ? { off: true } : null));
   }, [call]);
 
@@ -185,7 +303,6 @@ function Network({ call }) {
     try {
       const d = await call("/admin/network/join", { method: "POST", body: { ssid: chosen, password } });
       setNet(d);
-      setStamp(Date.now());
       setPassword("");
       setMsg(`Now on ${d.ssid || chosen}. Check the address below — if it has changed, every phone has to be pointed at the new one.`);
     } catch (err) {
@@ -203,8 +320,7 @@ function Network({ call }) {
         <button type="button" className="link" onClick={load}>Refresh</button>
       </div>
 
-      <div className="net-grid">
-        <div>
+      <div>
           <p className="muted small">The phones open this address. If it changes, they all have to be re-pointed.</p>
           {net.urls?.length ? (
             <ul className="net-urls">
@@ -236,12 +352,6 @@ function Network({ call }) {
             ones in range. Join each hotspot phone once by hand and both appear here from then on.
           </p>
           {msg && <p className={msg.startsWith("Now on") ? "muted small" : "field-error"}>{msg}</p>}
-        </div>
-
-        <div className="net-qr">
-          <img src={`/api/admin/network/qr.png?v=${stamp}`} alt="QR code of the scanning address" width="200" height="200" />
-          <p className="muted small">Point a phone&apos;s camera at this to open the scanner.</p>
-        </div>
       </div>
     </section>
   );
