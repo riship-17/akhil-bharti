@@ -132,22 +132,31 @@ async function issuePass(r) {
 }
 
 router.post("/my-qr", qrLimit, async (req, res) => {
-  const digits = regNoDigits(req.body?.regNo);
   const mobile = cleanMobile(req.body?.mobile);
-  if (!digits || mobile.length !== 10) {
-    return res.status(400).json({ error: "Enter your registration number and the 10-digit mobile number you registered with." });
+  // Only needed when one number turns out to cover more than one registration, and then it is the
+  // participant choosing from their own two, not a second thing everybody has to remember.
+  const digits = regNoDigits(req.body?.regNo);
+  if (mobile.length !== 10) {
+    return res.status(400).json({ error: "Enter the 10-digit mobile number you registered with." });
   }
-  // Matched on the number at the end, so any way of writing the prefix finds the same registration.
-  // Both digits and mobile are stripped to digits above, so neither can carry anything into the regex.
-  const byNumber = await Registration.findOne({ regNo: new RegExp(`-${digits}$`) });
-  if (!byNumber) {
-    return res.status(404).json({ error: `No registration has the number ${digits}. Check the number on your confirmation, or ask at the registration counter.` });
+  // The mobile is stripped to digits above, so it cannot carry anything into the regex.
+  const matches = await Registration.find({ mobile: new RegExp(`${mobile}$`) }).sort({ regNo: 1 });
+  if (!matches.length) {
+    return res.status(404).json({ error: "No registration uses that mobile number. Check it, or ask at the registration counter." });
   }
-  // Telling them which of the two is wrong is worth far more at a counter than the little it gives away:
-  // the registration numbers run in order and are on every pass, so it is the mobile that is the secret.
-  const r = cleanMobile(byNumber.mobile) === mobile ? byNumber : null;
-  if (!r) {
-    return res.status(404).json({ error: "That mobile number does not match this registration. Use the number you registered with, or ask at the registration counter." });
+
+  // Almost every number belongs to one person. A handful were used to register twice -- a colleague
+  // registered on someone's behalf, or somebody registered twice by mistake -- so rather than guess,
+  // the page asks which one, and the second request names it.
+  let r = matches[0];
+  if (matches.length > 1) {
+    const picked = digits ? matches.find((m) => m.regNo.endsWith(`-${digits}`)) : null;
+    if (!picked) {
+      return res.json({
+        choose: matches.map((m) => ({ regNo: m.regNo, fullName: m.fullName, status: m.status })),
+      });
+    }
+    r = picked;
   }
   if (r.status !== "verified") {
     return res.status(400).json({

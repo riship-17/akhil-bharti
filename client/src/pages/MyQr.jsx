@@ -9,18 +9,20 @@ import { Banner, Field, Icon, inputClass, primaryButton } from "../components/ui
 // every confirmation (the registration number and the mobile registered with) and puts the QR code
 // straight on the screen, which is what the worker at the table scans. See POST /api/my-qr.
 export default function MyQr() {
-  const [regNo, setRegNo] = useState("");
+  const [choices, setChoices] = useState(null); // only when one mobile covers two registrations
   const [mobile, setMobile] = useState("");
   const [pass, setPass] = useState(null); // { token, regNo, fullName }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function submit(e) {
-    e.preventDefault();
+  async function submit(e, regNo) {
+    e?.preventDefault?.();
     setBusy(true);
     setError("");
     try {
-      setPass(await api("/my-qr", { method: "POST", body: { regNo, mobile } }));
+      const d = await api("/my-qr", { method: "POST", body: { mobile, regNo } });
+      if (d.choose) setChoices(d.choose);
+      else { setPass(d); setChoices(null); }
     } catch (err) {
       setError(err.message);
     }
@@ -64,43 +66,51 @@ export default function MyQr() {
                 Open the full pass, with the fee receipt
               </Link>
               <button type="button" className="block font-semibold text-primary underline"
-                onClick={() => { setPass(null); setRegNo(""); setMobile(""); setError(""); }}>
+                onClick={() => { setPass(null); setChoices(null); setMobile(""); setError(""); }}>
                 Look up another registration
               </button>
             </>
           ) : (
             <>
               <p className="text-[15px] text-on-surface-variant">
-                Lost the confirmation email? Enter your registration number and the mobile number you
-                registered with, and your QR code will appear here straight away — nothing is emailed.
+                Lost the confirmation email? Enter the mobile number you registered with and your QR code
+                will appear here straight away — nothing is emailed.
               </p>
               <p className="text-[15px] leading-relaxed text-on-surface-variant">
-                રજિસ્ટ્રેશન QR કોડ મેળવવા માટે તમારો રજિસ્ટ્રેશન નંબર અને રજિસ્ટ્રેશન સમયે આપેલો
-                મોબાઈલ નંબર નીચે ભરો. QR કોડ તરત જ આ સ્ક્રીન પર દેખાશે.
+                રજિસ્ટ્રેશન QR કોડ મેળવવા માટે રજિસ્ટ્રેશન સમયે આપેલો મોબાઈલ નંબર નીચે ભરો.
+                QR કોડ તરત જ આ સ્ક્રીન પર દેખાશે.
               </p>
 
-              <form onSubmit={submit} className="space-y-5">
-                <Field id="regNo" label="Registration number" sub="રજિસ્ટ્રેશન નંબર" required
-                  hint="Just the number is enough — 1, 001 and ABRSM26-0001 all work.">
-                  <input id="regNo" autoFocus autoCapitalize="characters" placeholder="ABRSM26-0123"
-                    value={regNo} onChange={(e) => setRegNo(e.target.value)} className={inputClass(false)} />
-                </Field>
+              <form onSubmit={(e) => submit(e)} className="space-y-5">
 
                 <Field id="mobile" label="Mobile number used when registering" sub="રજિસ્ટ્રેશન સમયે આપેલો મોબાઈલ નંબર" required>
                   <input id="mobile" type="tel" inputMode="numeric" autoComplete="tel" placeholder="98XXXXXXXX"
                     value={mobile} onChange={(e) => setMobile(e.target.value)} className={inputClass(false)} />
                 </Field>
 
-                {error && <Banner>{error}</Banner>}
+                {choices && (
+                <div className="space-y-3 rounded-xl bg-surface-container p-3.5">
+                  <p className="text-[15px]">
+                    Two registrations use this mobile number. Which one is yours?
+                  </p>
+                  {choices.map((c) => (
+                    <button key={c.regNo} type="button" className={`${primaryButton} w-full`} disabled={busy}
+                      onClick={(e) => submit(e, c.regNo)}>
+                      {c.fullName} · {c.regNo}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {error && <Banner>{error}</Banner>}
 
-                <button className={`${primaryButton} w-full`} disabled={busy || !regNo.trim() || !mobile.trim()}>
+                <button className={`${primaryButton} w-full`} disabled={busy || mobile.replace(/\D/g, "").length < 10}>
                   {busy ? "Checking…" : "Show my QR code"}
                 </button>
               </form>
 
               <p className="text-[13px] text-on-surface-variant">
-                Your registration number and mobile number must both match the registration, so nobody else
-                can bring up your pass. You can also see it any time by{" "}
+                Only the mobile number on your registration will bring up your pass. You can also see it any
+                time by{" "}
                 <Link to="/login" className="font-semibold text-primary underline">logging in to your account</Link>.
               </p>
             </>
