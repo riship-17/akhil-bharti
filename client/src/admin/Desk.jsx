@@ -67,6 +67,8 @@ export default function Desk({ call, token }) {
 
       <Phones call={call} tick={tick} refresh={refresh} />
 
+      {summary && <ResetArrivals call={call} arrived={summary.arrived} refresh={refresh} />}
+
       <div className="desk-board">
         <Panel
           call={call} tick={tick} view="all"
@@ -98,6 +100,59 @@ export default function Desk({ call, token }) {
 // phone heard from in the last two minutes is on the wifi and scanning; one that has gone quiet has lost
 // the network, been locked, or the worker has wandered off with it. Worth knowing before a queue builds
 // at a table nobody is covering.
+// Undoing a rehearsal. Individual mistakes are fixed with "Move back" on a person; this is for the other
+// case, where the desk has tested the gate on the real list and tomorrow has to start from nobody having
+// arrived. RESET has to be typed, because on the day itself this would erase the attendance.
+function ResetArrivals({ call, arrived, refresh }) {
+  const [open, setOpen] = useState(false);
+  const [word, setWord] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function go() {
+    setBusy(true);
+    setMsg("");
+    try {
+      const d = await call("/admin/attendance/reset", { method: "POST", body: { confirm: word } });
+      setMsg(`Cleared ${d.cleared} arrival${d.cleared === 1 ? "" : "s"}. Everyone is back in "yet to arrive".`);
+      setWord("");
+      setOpen(false);
+      refresh();
+    } catch (err) {
+      setMsg(err.message);
+    }
+    setBusy(false);
+  }
+
+  return (
+    <section className="panel reset-panel">
+      <h2>Undo a test run</h2>
+      <p className="muted small">
+        Puts everyone back to &ldquo;yet to arrive&rdquo; by clearing every scan. Registrations, payments and
+        confirmations are untouched &mdash; only the arrivals are cleared. Use it after testing on the real
+        list, so the day starts from zero.
+      </p>
+      {msg && <p className={msg.startsWith("Cleared") ? "muted small" : "field-error"}>{msg}</p>}
+      {open ? (
+        <div className="broadcast-confirm">
+          <p>
+            This clears <b>{arrived}</b> arrival{arrived === 1 ? "" : "s"}. Type <b>RESET</b> to confirm.
+          </p>
+          <input value={word} onChange={(e) => setWord(e.target.value)} placeholder="RESET" aria-label="Type RESET to confirm" />
+          <button type="button" className="btn" disabled={busy || word.trim().toUpperCase() !== "RESET"} onClick={go}>
+            {busy ? "Clearing…" : "Clear all arrivals"}
+          </button>
+          <button type="button" className="link" onClick={() => { setOpen(false); setWord(""); }}>Cancel</button>
+        </div>
+      ) : (
+        <button type="button" className="link danger" onClick={() => setOpen(true)} disabled={!arrived}>
+          {arrived ? `Clear all ${arrived} arrivals…` : "Nothing to clear"}
+        </button>
+      )}
+    </section>
+  );
+}
+
 const ONLINE_MS = 2 * 60 * 1000;
 
 function Phones({ call, tick, refresh }) {

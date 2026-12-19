@@ -434,3 +434,5 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .dot.off { background: #a4000f; }
 .phone-add { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .phone-add input { width: 320px; padding: 7px 11px; font-size: 14.5px; }
+.reset-panel .broadcast-confirm input { width: 160px; padding: 7px 11px; margin-right: 8px; }
+.link.danger { color: #a4000f; }

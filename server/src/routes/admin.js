@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 import {
   CADRES, FEE, MAX_DONATION, PAY_MODES, STATUSES, UPI, bankOf, designationText, labelOf, rupees, universityText,
 } from "../../../shared/constants.js";
-import { Campaign, Payment, Registration, Scanner, Settings, User, newScannerCode } from "../models.js";
+import { Campaign, DemoRegistration, Payment, Registration, Scanner, Settings, User, newScannerCode } from "../models.js";
 import { cleanUtr, validEmail, validateUtr } from "../../../shared/validate.js";
 import { deleteFile, saveFile, sendFile, uploader } from "../lib/files.js";
 import { campaignSummary, queueCampaign, stopCampaign } from "../lib/campaign.js";
@@ -561,6 +561,28 @@ function attendanceFilter({ view, district, q }) {
 }
 
 const ATTENDANCE_FIELDS = "regNo fullName mobile district cadre designation designationOther institution department checkIn";
+
+async function attendanceSummary() {
+  const [verified, arrived] = await Promise.all([
+    Registration.countDocuments({ status: "verified" }),
+    Registration.countDocuments(arrivedFilter),
+  ]);
+  return { verified, arrived, notArrived: Math.max(0, verified - arrived) };
+}
+
+// Clears every arrival, for after a rehearsal: the desk tests the gate on the real list the day before,
+// and tomorrow morning has to start from nobody having come. It only unsets the check-in, so nothing
+// about who registered, paid or was confirmed is touched, and the registration numbers are unchanged.
+// The word has to be typed to get here, because on the day itself this would erase the attendance.
+router.post("/attendance/reset", async (req, res) => {
+  if (String(req.body?.confirm || "").trim().toUpperCase() !== "RESET") {
+    return res.status(400).json({ error: 'Type RESET to confirm clearing every arrival.' });
+  }
+  const before = await Registration.countDocuments(arrivedFilter);
+  await Registration.updateMany(arrivedFilter, { $unset: { checkIn: "" } });
+  await DemoRegistration.updateMany({ "checkIn.at": { $ne: null } }, { $unset: { checkIn: "" } });
+  res.json({ ok: true, cleared: before, summary: await attendanceSummary() });
+});
 
 router.get("/attendance", async (req, res) => {
   const limit = 50;
