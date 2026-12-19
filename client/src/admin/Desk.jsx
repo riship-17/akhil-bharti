@@ -65,7 +65,7 @@ export default function Desk({ call, token }) {
         </p>
       )}
 
-      <SetupPhone call={call} />
+      <SetupPhone call={call} token={token} />
 
       <Phones call={call} tick={tick} refresh={refresh} />
 
@@ -162,7 +162,7 @@ function ResetArrivals({ call, arrived, refresh }) {
 // Getting a worker's phone scanning. Twenty people typing an IP address correctly is twenty chances to
 // get it wrong, so the address is on the screen as a QR code: point the phone's camera at the laptop
 // and it opens. The certificate warning that follows is expected and has to be accepted once.
-function SetupPhone({ call }) {
+function SetupPhone({ call, token }) {
   const [net, setNet] = useState(null);
   const [stamp] = useState(Date.now());
 
@@ -211,8 +211,8 @@ function SetupPhone({ call }) {
           )}
         </div>
         <div className="net-qr">
-          <img src={`/api/admin/network/qr.png?v=${stamp}`} alt="QR code that opens the scanner" width="220" height="220"
-            onError={(e) => { e.currentTarget.style.display = "none"; }} />
+          <img src={`/api/admin/network/qr.png?t=${encodeURIComponent(token)}&v=${stamp}`} alt="QR code that opens the scanner" width="220" height="220"
+            onError={(e) => { e.currentTarget.replaceWith(Object.assign(document.createElement("p"), { className: "field-error", textContent: "The QR code could not be loaded — use the address below." })); }} />
           <p className="muted small">Scan to open the scanner</p>
         </div>
       </div>
