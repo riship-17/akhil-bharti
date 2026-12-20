@@ -12,6 +12,7 @@ import { Forgot, Login, Reset, Signup } from "./pages/Auth.jsx";
 import MyQr from "./pages/MyQr.jsx";
 import Pass from "./pages/Pass.jsx";
 import Scan from "./pages/Scan.jsx";
+import Spot from "./pages/Spot.jsx";
 import Admin from "./admin/Admin.jsx";
 import "./app.css";
 
@@ -38,6 +39,8 @@ function App() {
               <Route path="pass/:token" element={<Pass />} />
               {/* Linked from the invitation email so participants can fetch a lost QR code themselves. */}
               <Route path="my-qr" element={<MyQr />} />
+              {/* On-spot registration: opened from the QR code at the desk (admin/Spot.jsx). */}
+              <Route path="spot" element={<Spot />} />
             </Route>
             {/* The gate workers' scanning app, outside the public layout: full screen on a phone. */}
             <Route path="scan" element={<Scan />} />

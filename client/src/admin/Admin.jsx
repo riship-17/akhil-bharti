@@ -8,6 +8,7 @@ import Desk from "./Desk.jsx";
 import Payments from "./Payments.jsx";
 import Registrations from "./Registrations.jsx";
 import Settings from "./Settings.jsx";
+import Spot from "./Spot.jsx";
 
 const TOKEN_KEY = "abrsm26-admin";
 
@@ -46,6 +47,7 @@ export default function Admin() {
             <NavLink to="/admin" end>Registrations</NavLink>
             <NavLink to="/admin/payments">Payments</NavLink>
             <NavLink to="/admin/desk">Desk</NavLink>
+            <NavLink to="/admin/spot">On-spot</NavLink>
             <NavLink to="/admin/attendance">Attendance</NavLink>
             <NavLink to="/admin/email">Email</NavLink>
             <NavLink to="/admin/demo">Demo</NavLink>
@@ -59,6 +61,7 @@ export default function Admin() {
         <Route index element={<Registrations call={call} token={token} />} />
         <Route path="payments" element={<Payments call={call} token={token} />} />
         <Route path="desk" element={<Desk call={call} token={token} />} />
+        <Route path="spot" element={<Spot call={call} />} />
         <Route path="attendance" element={<Attendance call={call} token={token} />} />
         <Route path="email" element={<Compose call={call} token={token} />} />
         <Route path="demo" element={<Demo call={call} />} />

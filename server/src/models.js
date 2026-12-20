@@ -20,6 +20,11 @@ const userSchema = new mongoose.Schema(
 
 export const User = mongoose.model("User", userSchema);
 
+// A registration made at the venue skips the longer fields and the payment screenshot.
+function notOnSpot() {
+  return !this.onSpot;
+}
+
 const registrationSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
@@ -33,13 +38,15 @@ const registrationSchema = new mongoose.Schema(
     university: { type: String, enum: values(UNIVERSITIES) },
     universityOther: String,
     department: String,
+    // Registered at the venue on the day (see routes/spot.js), with a shorter form and no payment screenshot.
+    onSpot: { type: Boolean, index: true, sparse: true },
     // Full address of the college / department.
-    institution: { type: String, required: true },
+    institution: { type: String, required: notOnSpot },
     designation: { type: String, required: true, enum: values(DESIGNATIONS) },
     designationOther: String,
-    fieldOfStudy: { type: String, required: true },
+    fieldOfStudy: { type: String, required: notOnSpot },
     orgResponsibility: String,
-    residentialAddress: { type: String, required: true },
+    residentialAddress: { type: String, required: notOnSpot },
     mobile: { type: String, required: true, index: true },
     altContact: String,
 
@@ -57,7 +64,7 @@ const registrationSchema = new mongoose.Schema(
     received: { amount: Number, payer: String, paidAt: Date, foundAt: Date, byName: Boolean },
     // Payment screenshot, shrunk before saving (see lib/files.js).
     receipt: {
-      fileId: { type: mongoose.Schema.Types.ObjectId, required: true },
+      fileId: { type: mongoose.Schema.Types.ObjectId, required: notOnSpot },
       filename: String,
       contentType: String,
       size: Number,
@@ -199,6 +206,8 @@ const settingsSchema = new mongoose.Schema(
   {
     key: { type: String, default: "main", unique: true },
     registrationOpen: { type: Boolean, default: true },
+    // Secret part of the on-spot registration link (see routes/spot.js).
+    spotKey: String,
     upiId: { type: String, default: UPI.id },
     payeeName: { type: String, default: UPI.payee },
     accountName: { type: String, default: "" },

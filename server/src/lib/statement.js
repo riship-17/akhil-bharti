@@ -293,6 +293,8 @@ async function link(reg, payment, byName = false) {
   reg.reviewedAt = new Date();
   if (!reg.pass?.token) reg.set("pass.token", newPassToken());
   if (!reg.pass?.issuedAt) reg.set("pass.issuedAt", new Date());
+  // Registered at the venue (routes/spot.js): they are already there, so paying is also arriving.
+  if (reg.onSpot && !reg.checkIn?.at) reg.set("checkIn", { at: new Date(), byName: "On-spot desk", mode: "manual" });
   await reg.save();
   return "verified";
 }

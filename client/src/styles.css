@@ -453,6 +453,22 @@ input::placeholder, textarea::placeholder { color: #a39a92; }
 .setup-steps { margin: 8px 0 12px; padding-left: 22px; font-size: 15px; line-height: 1.75; }
 .setup-steps li { margin-bottom: 6px; }
 .setup-url { font-family: ui-monospace, Menlo, monospace; font-size: 15.5px; background: var(--bg); border: 1px solid var(--line); padding: 8px 12px; display: inline-block; margin: 4px 0; }
+/* ---------- on-spot registration (admin) ---------- */
+.spot-qrs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 16px; }
+.spot-qr { background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--accent); padding: 16px; text-align: center; }
+.spot-qr h2 { margin: 0 0 2px; font-size: 19px; }
+.spot-qr p { margin: 4px 0; }
+.spot-qr img { display: block; width: 100%; max-width: 300px; aspect-ratio: 1; object-fit: contain; margin: 10px auto; background: #fff; }
+.spot-board { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; margin-top: 16px; align-items: start; }
+.spot-board .desk-person span { white-space: normal; }
+.spot-wait li { flex-wrap: wrap; }
+.spot-wait .desk-person { flex: 1 1 220px; }
+.spot-act { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.desk-panel .spot-act input { width: 170px; margin: 0; font-family: var(--mono); }
+.desk-tag.paid { background: #8a5a00; color: #fff; }
+@media (max-width: 900px) { .spot-board { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .spot-qrs { grid-template-columns: 1fr; } }
+
 .ref-list { list-style: none; margin: 8px 0 20px; padding: 0; }
 .ref-list li { display: flex; flex-direction: column; gap: 2px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .ref-list li:last-child { border-bottom: 0; }

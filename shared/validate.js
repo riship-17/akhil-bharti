@@ -50,6 +50,15 @@ export function validateDetails(d) {
   return e;
 }
 
+// The short form for somebody registering at the venue (server/src/routes/spot.js).
+export const SPOT_FIELDS = [
+  "fullName", "mobile", "email", "cadre", "designation", "designationOther", "university", "universityOther", "department", "district",
+];
+
+export function validateSpot(d) {
+  return Object.fromEntries(Object.entries(validateDetails(d)).filter(([k]) => SPOT_FIELDS.includes(k)));
+}
+
 // Sahay Shulk in whole rupees; blank means none. "3,500" and "₹ 3500" are accepted.
 export function cleanDonation(v) {
   const s = str(String(v ?? "")).replace(/[\s,₹]/g, "");

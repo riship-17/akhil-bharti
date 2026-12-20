@@ -14,6 +14,7 @@ import { mailEnabled, mailQuota, notify, sendCertificate, sendPass } from "../li
 import { bulkStatus, ensurePassToken, queueBulk, stopBulk } from "../lib/bulk.js";
 import { certificateFilename, certificatePdf } from "../lib/certificate.js";
 import { newPassToken } from "../lib/pass.js";
+import { spotAdmin } from "./spot.js";
 import { payeeOf, receiptFilename, receiptPdf } from "../lib/receipt.js";
 import { requireAdmin, signToken } from "../lib/auth.js";
 import { clearDemo, demoState, resetDemo } from "../lib/demo.js";
@@ -41,6 +42,8 @@ router.post(
 
 // Everything below needs an admin token (participant tokens are refused).
 router.use(requireAdmin);
+
+router.use("/spot", spotAdmin);
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

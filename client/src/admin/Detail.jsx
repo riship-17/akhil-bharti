@@ -303,9 +303,9 @@ export default function Detail({ reg: r, call, token, onClose, onChanged }) {
                 ))}
               </div>
             )}
-            <a href={receiptUrl} target="_blank" rel="noopener" className="receipt">
+            {r.onSpot && !r.receipt?.fileId ? <p className="muted small">Registered at the on-spot desk, so there is no payment screenshot.</p> : <a href={receiptUrl} target="_blank" rel="noopener" className="receipt">
               {isPdf ? <div className="file-icon big">PDF<small>Open receipt</small></div> : <img src={receiptUrl} alt="Payment screenshot" />}
-            </a>
+            </a>}
             <p className="muted small">Registrations are verified automatically when their UTR and amount match an uploaded statement (Payments page). Click the screenshot to open it full size.</p>
           </section>
 
