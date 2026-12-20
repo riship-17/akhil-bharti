@@ -3,7 +3,7 @@ import { EVENT } from "../../../shared/constants.js";
 import { api, store } from "../api.js";
 import { feedback, useQrScanner } from "../scanner.js";
 import {
-  enqueue, findInRoster, hashToken, markArrived, passTokenOf, queueDepth, rosterInfo, saveRoster,
+  dequeue, enqueue, findInRoster, hashToken, markArrived, passTokenOf, queued, queueDepth, rosterInfo, saveRoster,
   searchRoster, syncQueue, unqueueFor,
 } from "../scanQueue.js";
 import { Icon } from "../components/ui.jsx";
@@ -31,7 +31,23 @@ export default function Scan() {
 //
 // A scan is answered from the copy of the roster on the phone, then queued and sent (scanQueue.js).
 // That is what keeps the queue at the gate moving when the venue wifi is saturated: the worker sees the
-// participant's name at once instead of waiting on a round trip that may take seconds or time out.
+// participant's name instead of waiting on a round trip that may take seconds or time out.
+//
+// The phone's copy cannot know what the other gates have scanned since it was taken, so the server is
+// given a moment to answer first (ANSWER_MS). Without that, a pass let in at one gate was shown ALLOW
+// again at the next. Only when the server does not answer in time does the phone decide on its own.
+const ANSWER_MS = 2500;
+const ANSWER_MS_WHEN_SLOW = 700; // the last answer did not come in time: do not hold up every person
+
+// Resolves to the promise's value, or to null if it fails or takes longer than `ms`.
+const within = (promise, ms) =>
+  Promise.race([promise.catch(() => null), new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+
+// A scan whose first answer got lost is sent again, and the server then calls it "already": by this
+// gate, at the very moment this phone recorded it. That is the same scan, not a second one.
+const sameScan = (r, row, name) =>
+  r.result === "already" && r.participant?.checkIn?.byName === name &&
+  new Date(r.participant.checkIn.at).getTime() === new Date(row.at).getTime();
 
 // A roster row in the same shape as the server's `brief`, so the result card needs no special case.
 const fromRoster = (row) => ({
@@ -56,10 +72,10 @@ async function decideLocally({ raw, regNo }, byName) {
   const row = await findInRoster(h ? { h } : { regNo });
   if (!row) return null;
   if (raw && !row.issued) return { result: "no-pass", participant: fromRoster(row) };
-  if (row.arrivedAt) return { result: "already", participant: fromRoster(row) };
+  if (row.arrivedAt) return { result: "already", participant: fromRoster(row), h: row.h };
   // Recorded on the phone straight away, so scanning the same pass twice here is caught with no network.
   await markArrived(row.h, { at: new Date().toISOString(), byName });
-  return { result: "ok", participant: { ...fromRoster(row), checkIn: null }, local: true, h: row.h };
+  return { result: "ok", participant: { ...fromRoster(row), checkIn: null }, h: row.h };
 }
 
 // ---- Sign in with the worker's code ----
@@ -144,6 +160,9 @@ function Gate({ session, signOut }) {
   const [depth, setDepth] = useState(0);        // scans waiting to be sent
   const [offline, setOffline] = useState(false);
   const [roster, setRoster] = useState(null);   // { at, count }
+  const [checking, setChecking] = useState(false);
+  const [late, setLate] = useState(null);       // a participant let in here who turned out to be scanned elsewhere
+  const slowRef = useRef(false);
 
   const call = useCallback(
     async (path, opts = {}) => {
@@ -180,12 +199,32 @@ function Gate({ session, signOut }) {
       if (out.counts) setCounts(out.counts);
       setDepth(await queueDepth());
       setOffline(false);
+      for (const r of out.results) {
+        const row = out.rows.find((x) => x.id === r.id);
+        if (r.result === "already" && row && !sameScan(r, row, session.name)) setLate(r.participant);
+      }
     } catch {
       setOffline(true);
     } finally {
       syncingRef.current = false;
     }
-  }, [call]);
+  }, [call, session.name]);
+
+  // Sends one scan that is already safe in the queue, and returns what the server made of it.
+  const sendNow = useCallback(async (row) => {
+    const { id, raw, regNo, at } = row;
+    const d = await call("/scan/sync", { method: "POST", body: { scans: [{ id, raw, regNo, at }] } });
+    const r = d.results?.find((x) => x.id === id);
+    if (!r) return null;
+    await dequeue([id]);
+    if (d.counts) setCounts(d.counts);
+    setDepth(await queueDepth());
+    setOffline(false);
+    if (r.result !== "already") return r;
+    if (sameScan(r, row, session.name)) return { ...r, result: "ok" };
+    await markArrived(row.h, r.participant.checkIn);
+    return r;
+  }, [call, session.name]);
 
   const submit = useCallback(
     async (body) => {
@@ -193,14 +232,33 @@ function Gate({ session, signOut }) {
       busyRef.current = true;
       try {
         const local = await decideLocally(body, session.name);
-        if (local) {
-          // Answered from the phone, so the worker is not kept waiting on the network.
+        const wait = slowRef.current ? ANSWER_MS_WHEN_SLOW : ANSWER_MS;
+        if (local?.result === "ok") {
+          // Queued before it is sent, so nothing is lost if the network drops half way.
+          const row = await enqueue({ ...body, h: local.h });
+          setChecking(true);
+          let shown = false;
+          const sent = sendNow(row).then((r) => {
+            if (shown && r?.result === "already") setLate(r.participant); // too late to stop them: say so
+            return r;
+          });
+          const verdict = await within(sent, wait);
+          shown = true;
+          slowRef.current = !verdict;
+          show(verdict || local);
+          const left = await queueDepth();
+          setDepth(left);
+          if (verdict && left) sync();
+        } else if (local?.result === "already" && !(await queued()).some((q) => q.h === local.h)) {
+          // The desk may have undone that arrival since this phone's copy was taken, so ask. (Not while
+          // this phone's own scan of it is still waiting to be sent: the server has not heard of that one.)
+          setChecking(true);
+          const d = await within(call("/scan/check-in", { method: "POST", body }), wait);
+          slowRef.current = !d;
+          if (d?.counts) setCounts(d.counts);
+          show(d || local);
+        } else if (local) {
           show(local);
-          if (local.result === "ok") {
-            await enqueue({ ...body, h: local.h });
-            setDepth(await queueDepth());
-            sync();
-          }
         } else {
           // Not in this phone's roster: only the server can say, so this one does wait.
           const d = await call("/scan/check-in", { method: "POST", body });
@@ -213,9 +271,10 @@ function Gate({ session, signOut }) {
         show({ result: "error", error: `${err.message} This pass is not in the list on this phone, so the desk has to check it.` });
       } finally {
         busyRef.current = false;
+        setChecking(false);
       }
     },
-    [call, show, sync, session.name]
+    [call, sendNow, show, sync, session.name]
   );
 
   const onResult = useCallback((raw) => submit({ raw }), [submit]);
@@ -311,10 +370,17 @@ function Gate({ session, signOut }) {
 
       <div className="relative flex-1 overflow-hidden bg-black">
         <video ref={videoRef} playsInline muted autoPlay className="h-full w-full object-cover" />
-        {state === "live" && !result && !finder && <Reticle />}
+        {state === "live" && !result && !finder && !checking && <Reticle />}
+        {checking && !result && <Notice icon="hourglass_top" title="Checking…" />}
         {state === "starting" && <Notice icon="photo_camera" title="Starting the camera…" />}
         {(state === "denied" || state === "unavailable") && <Notice icon="videocam_off" title="Camera not available" body={error} />}
         {result && <Result data={result} onDone={clear} onUndo={undo} />}
+        {late && (
+          <button type="button" onClick={() => setLate(null)} className="absolute inset-x-3 top-3 rounded-xl bg-[#8a5000] px-4 py-3 text-left text-[14px] font-semibold text-white shadow-lg ring-1 ring-white/40" role="alert">
+            Scanned twice: {late.fullName} ({late.regNo}) was already in
+            {late.checkIn?.byName ? ` by ${late.checkIn.byName}` : ""}. Tap to close.
+          </button>
+        )}
       </div>
 
       <div className="px-4 py-3">

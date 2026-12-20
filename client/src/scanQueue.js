@@ -150,7 +150,7 @@ export async function queueDepth() {
   return n;
 }
 
-async function dequeue(ids) {
+export async function dequeue(ids) {
   if (!ids.length) return;
   const db = await open();
   await tx(db, "queue", "readwrite", (store) => ids.forEach((id) => store.delete(id)));
@@ -162,12 +162,12 @@ async function dequeue(ids) {
 // Anything the server did not answer for is left in the queue to go again next time.
 export async function syncQueue(send) {
   const rows = await queued();
-  if (!rows.length) return { sent: 0, results: [] };
+  if (!rows.length) return { sent: 0, rows: [], results: [] };
   const scans = rows.map(({ id, raw, regNo, at }) => ({ id, raw, regNo, at }));
   const { results = [], counts } = await send(scans);
   const answered = new Set(results.map((r) => r.id));
   await dequeue(rows.filter((r) => answered.has(r.id)).map((r) => r.id));
-  return { sent: answered.size, results, counts, left: rows.length - answered.size };
+  return { sent: answered.size, rows, results, counts, left: rows.length - answered.size };
 }
 
 export async function clearAll() {
