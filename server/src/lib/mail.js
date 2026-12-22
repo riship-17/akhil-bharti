@@ -81,17 +81,28 @@ export const isLimitError = (message = "") => /quota|limit|credit|5\.4\.5|too ma
 const esc = (s = "") =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-function layout(body) {
-  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#1f1a17;line-height:1.6">
+// `head` replaces the English header and footer, for an email written in Gujarati.
+function layout(body, head = {}) {
+  const { title = EVENT.org, subtitle = `${EVENT.titleEn} · Higher Education`, footer = `${EVENT.dateEn} · ${EVENT.venueEn}`, font = "Arial,Helvetica,sans-serif" } = head;
+  return `<div style="font-family:${font};max-width:560px;margin:0 auto;color:#1f1a17;line-height:1.6">
   <div style="border-top:4px solid #a4380f;padding:20px 0 6px">
-    <div style="font-weight:bold;font-size:16px">${esc(EVENT.org)}</div>
-    <div style="color:#6b625b;font-size:13px">${esc(EVENT.titleEn)} · Higher Education</div>
+    <div style="font-weight:bold;font-size:16px">${esc(title)}</div>
+    <div style="color:#6b625b;font-size:13px">${esc(subtitle)}</div>
   </div>
   ${body}
   <div style="border-top:1px solid #e6ddd2;margin-top:24px;padding-top:12px;color:#6b625b;font-size:12px">
-    ${esc(EVENT.dateEn)} · ${esc(EVENT.venueEn)}
+    ${esc(footer)}
   </div></div>`;
 }
+
+// The certificate email is in Gujarati. Gmail and phones show Gujarati script with their own fonts; the names
+// below are only tried first where they are installed.
+const GU = {
+  title: "અખિલ ભારતીય રાષ્ટ્રીય શૈક્ષિક મહાસંઘ, ગુજરાત",
+  subtitle: "ઉચ્ચ શિક્ષણ · રાજ્ય અધિવેશન 2026",
+  footer: "રવિવાર, 20 ડિસેમ્બર 2026 · ગુજરાત યુનિવર્સિટી કન્વેન્શન સેન્ટર, અમદાવાદ",
+  font: "'Noto Sans Gujarati','Shruti','Nirmala UI',Arial,Helvetica,sans-serif",
+};
 
 const row = (k, v) =>
   `<tr><td style="padding:6px 16px 6px 0;color:#6b625b">${esc(k)}</td><td style="padding:6px 0;font-weight:bold">${esc(v)}</td></tr>`;
@@ -157,11 +168,16 @@ const templates = {
   }),
 
   certificate: async (r, site, { signatories }) => ({
-    subject: `Certificate of participation – ${EVENT.titleEn} | ${r.regNo}`,
+    subject: `સહભાગિતા પ્રમાણપત્ર – રાજ્ય અધિવેશન 2026 | ${r.regNo}`,
     html: layout(`
-      <p>Dear ${esc(r.fullName)},</p>
-      <p>Thank you for taking part in the ABRSM Gujarat State Conference 2026. Your certificate of participation is attached to this email as a PDF.</p>
-      <p style="margin:20px 0">${button(certificateUrl(r.pass.token, site), "Download certificate")}</p>`),
+      <p>આદરણીય ${esc(r.fullName)},</p>
+      <p>સાદર નમસ્કાર.</p>
+      <p>અખિલ ભારતીય રાષ્ટ્રીય શૈક્ષિક મહાસંઘ, ગુજરાત (ઉચ્ચ શિક્ષણ) દ્વારા <b>રવિવાર, 20 ડિસેમ્બર 2026</b>ના રોજ ગુજરાત યુનિવર્સિટી કન્વેન્શન સેન્ટર, અમદાવાદ ખાતે
+        <b>“વિકસિત ભારત @ 2047માં ઉચ્ચ શિક્ષણના શિક્ષકોની ભૂમિકા”</b> વિષય પર યોજાયેલ રાજ્ય અધિવેશન 2026માં આપ ઉપસ્થિત રહ્યા, તે બદલ આપનો હૃદયપૂર્વક આભાર.</p>
+      <p>આપની ઉપસ્થિતિ અને સહયોગથી આ અધિવેશન સફળ બન્યું. આપનું <b>સહભાગિતા પ્રમાણપત્ર</b> આ ઈમેલ સાથે PDF સ્વરૂપે જોડેલ છે. નીચેના બટન પરથી પણ આપ તેને ગમે ત્યારે ડાઉનલોડ કરી શકો છો.</p>
+      <p style="margin:20px 0">${button(certificateUrl(r.pass.token, site), "પ્રમાણપત્ર ડાઉનલોડ કરો")}</p>
+      <p>સંગઠનના આગામી કાર્યક્રમોમાં પણ આપનો આવો જ સહયોગ મળતો રહેશે એવી અપેક્ષા સહ,</p>
+      <p>આપનો,<br><b>ડૉ. નિર્મલસિંહ ઝાલા</b><br>સંયોજક<br><span style="color:#6b625b">મંત્રી, ABRSM ગુજરાત (કોલેજ)</span></p>`, GU),
     attachments: [{
       filename: certificateFilename(r),
       content: (await certificatePdf(r, signatories)).toString("base64"),
@@ -230,6 +246,18 @@ export async function sendCertificate(reg, { origin, signatories }) {
 // One committee-composed email (see lib/campaign.js). It goes through the same `send` as the rest of
 // the conference mail, so it counts towards the daily limit, and wears the same layout so it does not
 // look as though it came from somewhere else. Throws on failure; the caller records it per recipient.
-export async function sendCampaignEmail({ to, subject, body, attachments }) {
-  await send("campaign", { to: [to], subject, html: layout(paragraphs(body)), attachments });
+// `{name}` in the message becomes the recipient's name. A message written in Gujarati gets the Gujarati heading and
+// footer. `certificateUrl` adds a button for downloading the certificate attached to the email.
+export async function sendCampaignEmail({ to, subject, body, attachments, name = "", certificateUrl: certUrl }) {
+  const text = String(body).replace(/\{name\}/g, name);
+  const download = certUrl ? `<p style="margin:20px 0">${button(certUrl, GUJARATI.test(body) ? "પ્રમાણપત્ર ડાઉનલોડ કરો" : "Download certificate")}</p>` : "";
+  // The button goes after the first paragraph that mentions the certificate, or at the end when none does.
+  const parts = String(text).trim().split(/\n{2,}/);
+  const at = parts.findIndex((p) => /પ્રમાણપત્ર|certificate/i.test(p));
+  const html = at < 0 || !download
+    ? paragraphs(text) + download
+    : paragraphs(parts.slice(0, at + 1).join("\n\n")) + download + (parts.length > at + 1 ? paragraphs(parts.slice(at + 1).join("\n\n")) : "");
+  await send("campaign", { to: [to], subject: subject.replace(/\{name\}/g, name), html: layout(html, GUJARATI.test(body) ? GU : {}), attachments });
 }
+
+const GUJARATI = /[\u0A80-\u0AFF]/;

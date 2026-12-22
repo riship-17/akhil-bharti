@@ -183,6 +183,11 @@ function Editor({ id, call, token, onClose }) {
   const [confirm, setConfirm] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [attachPass, setAttachPass] = useState(false);
+  const [attachCertificate, setAttachCertificate] = useState(false);
+  const [toArrived, setToArrived] = useState(false);
+  // A test goes to one person only, as they would get it, and leaves the email unsent.
+  const [testOnly, setTestOnly] = useState(false);
+  const [testTo, setTestTo] = useState("9825738738");
 
   const path = `/admin/campaigns/${id}`;
   const locked = c && c.status !== "draft" && c.status !== "stopped";
@@ -199,6 +204,8 @@ function Editor({ id, call, token, onClose }) {
             setBody(d.body);
             setChosen(new Set(d.recipients.map((r) => String(r.reg))));
             setAttachPass(Boolean(d.attachPass));
+            setAttachCertificate(Boolean(d.attachCertificate));
+            setToArrived(Boolean(d.toArrived));
           }
           if (d.status === "sending") timer = setTimeout(load, 3000);
           else if (d.status === "paused") timer = setTimeout(load, 60000);
@@ -210,7 +217,10 @@ function Editor({ id, call, token, onClose }) {
 
   async function save(extra = {}) {
     setMsg("");
-    const d = await call(path, { method: "PATCH", body: { subject, body, recipientIds: [...chosen], attachPass, ...extra } });
+    const d = await call(path, {
+      method: "PATCH",
+      body: { subject, body, attachPass, attachCertificate, toArrived, ...(toArrived ? {} : { recipientIds: [...chosen] }), ...extra },
+    });
     setC((prev) => ({ ...prev, ...d }));
     setDirty(false);
     return d;
@@ -235,6 +245,19 @@ function Editor({ id, call, token, onClose }) {
       const d = await call(`${path}/send`, { method: "POST" });
       setC((prev) => ({ ...prev, ...d }));
       setConfirm(false);
+    } catch (err) {
+      setMsg(err.message);
+    }
+    setBusy(false);
+  }
+
+  async function sendTest() {
+    setBusy(true);
+    setMsg("");
+    try {
+      await save();
+      const d = await call(`${path}/test`, { method: "POST", body: { to: testTo } });
+      setMsg(`Test sent to ${d.to.fullName} (${d.to.regNo}) at ${d.to.email}. Nobody else got it.`);
     } catch (err) {
       setMsg(err.message);
     }
@@ -289,6 +312,7 @@ function Editor({ id, call, token, onClose }) {
   if (!c) return <div className="admin-main"><p className="muted">Loading…</p></div>;
 
   const used = c.attachments.reduce((n, a) => n + (a.size || 0), 0);
+  const count = toArrived ? c.arrivedCount || 0 : chosen.size;
 
   return (
     <div className="admin-main">
@@ -297,7 +321,7 @@ function Editor({ id, call, token, onClose }) {
         <button type="button" className="link" onClick={onClose}>← All emails</button>
       </div>
 
-      {msg && <p className={msg === "Saved." ? "muted small" : "field-error"}>{msg}</p>}
+      {msg && <p className={msg === "Saved." || msg.startsWith("Test sent") ? "muted small" : "field-error"}>{msg}</p>}
 
       {locked && (
         <section className="panel">
@@ -334,8 +358,9 @@ function Editor({ id, call, token, onClose }) {
         <textarea id="body" rows={12} value={body} disabled={locked} maxLength={20000}
           onChange={(e) => { setBody(e.target.value); setDirty(true); }} />
         <p className="muted small">
-          Plain text. Leave a blank line between paragraphs. The conference heading and footer are added automatically,
-          so there is no need to write them.
+          Plain text. Leave a blank line between paragraphs. The conference heading and footer are added automatically
+          (in Gujarati when the message is in Gujarati), so there is no need to write them. Write <code>{"{name}"}</code> where
+          each person&apos;s own name should go.
         </p>
       </section>
 
@@ -349,6 +374,17 @@ function Editor({ id, call, token, onClose }) {
             <span className="muted small">
               Every recipient gets their own code as a PNG, named after their registration number — not a
               shared file. This is what to use for sending participants the code they show at the gate.
+            </span>
+          </span>
+        </label>
+        <label className="attach-pass">
+          <input type="checkbox" checked={attachCertificate} disabled={locked}
+            onChange={(e) => { setAttachCertificate(e.target.checked); setDirty(true); }} />
+          <span>
+            <b>Attach each person&apos;s own certificate of participation</b>
+            <span className="muted small">
+              Every recipient gets their own certificate as a PDF with their name on it, made as their email goes out,
+              and a button to download it again. Sending this releases certificates on the website as well.
             </span>
           </span>
         </label>
@@ -377,26 +413,58 @@ function Editor({ id, call, token, onClose }) {
         )}
       </section>
 
-      {!locked && <Recipients call={call} chosen={chosen} setChosen={(s) => { setChosen(s); setDirty(true); }} />}
+      {!locked && (
+        <section className="panel">
+          <label className="attach-pass">
+            <input type="checkbox" checked={toArrived}
+              onChange={(e) => { setToArrived(e.target.checked); setDirty(true); }} />
+            <span>
+              <b>Send to everyone who arrived ({c.arrivedCount ?? "…"} people)</b>
+              <span className="muted small">
+                Everyone whose pass was scanned at the gate or who was marked arrived at the desk, and has an email
+                address. Untick to pick people yourself.
+              </span>
+            </span>
+          </label>
+        </section>
+      )}
+
+      {!locked && !toArrived && <Recipients call={call} chosen={chosen} setChosen={(s) => { setChosen(s); setDirty(true); }} />}
 
       {!locked && (
         <section className="panel">
           <h2>Send</h2>
           {!c.mailEnabled && <p className="field-error">Email is not set up on the server (BREVO_API_KEY).</p>}
-          {confirm ? (
+          <label className="attach-pass">
+            <input type="checkbox" checked={testOnly} onChange={(e) => { setTestOnly(e.target.checked); setConfirm(false); }} />
+            <span>
+              <b>Test only: send one copy to just this person</b>
+              <span className="muted small">
+                Mobile number, registration number or email. They get exactly what everyone would get, with their own
+                name{attachCertificate ? " and certificate" : ""}. Nobody else is emailed and the email stays unsent.
+              </span>
+              {testOnly && <input value={testTo} onChange={(e) => setTestTo(e.target.value)} aria-label="Send the test to" style={{ maxWidth: 260 }} />}
+            </span>
+          </label>
+          {testOnly ? (
+            <button type="button" className="btn" disabled={busy || !c.mailEnabled || !testTo.trim() || !subject.trim() || !body.trim()}
+              onClick={sendTest}>{busy ? "Sending…" : "Send the test"}</button>
+          ) : confirm ? (
             <div className="broadcast-confirm">
               <p>
-                Send “{subject || "(no subject)"}” to <b>{chosen.size}</b> {chosen.size === 1 ? "participant" : "participants"}
-                {attachPass && <> with each person&apos;s own QR code</>}
-                {c.attachments.length > 0 && <>{attachPass ? " and" : " with"} {c.attachments.length} shared attachment{c.attachments.length > 1 ? "s" : ""}</>}?
+                Send “{subject || "(no subject)"}” to <b>{count}</b> {count === 1 ? "participant" : "participants"}
+                {toArrived && <> (everyone who arrived)</>}
+                {attachCertificate && <> with each person&apos;s own certificate</>}
+                {attachPass && <>{attachCertificate ? " and" : " with"} each person&apos;s own QR code</>}
+                {c.attachments.length > 0 && <>{attachPass || attachCertificate ? " and" : " with"} {c.attachments.length} shared attachment{c.attachments.length > 1 ? "s" : ""}</>}?
               </p>
               <button type="button" className="btn" disabled={busy} onClick={send}>{busy ? "Starting…" : "Yes, send it"}</button>
               <button type="button" className="link" onClick={() => setConfirm(false)}>Cancel</button>
             </div>
           ) : (
             <>
-              <button type="button" className="btn" disabled={busy || !c.mailEnabled || !chosen.size || !subject.trim() || !body.trim()}
-                onClick={() => setConfirm(true)}>Send to {chosen.size} {chosen.size === 1 ? "person" : "people"}</button>
+              <button type="button" className="btn" disabled={busy || !c.mailEnabled || !count || !subject.trim() || !body.trim()}
+                onClick={() => setConfirm(true)}>Send to {count} {count === 1 ? "person" : "people"}</button>
               {" "}
               <button type="button" className="link" disabled={busy} onClick={saveDraft}>Save draft</button>
               {" · "}

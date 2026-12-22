@@ -125,7 +125,7 @@ router.get("/me", requireUser, async (req, res) => {
       passToken: confirmed && r.pass?.issuedAt ? r.pass.token : undefined,
       passEmailedAt: confirmed ? r.pass?.emailedAt : undefined,
       receiptUrl: confirmed && r.pass?.issuedAt ? `/api/pass/${r.pass.token}/receipt.pdf` : undefined,
-      certificateUrl: confirmed && settings.certificate?.releasedAt && r.pass?.token ? `/api/certificate/${r.pass.token}` : undefined,
+      certificateUrl: confirmed && r.checkIn?.at && settings.certificate?.releasedAt && r.pass?.token ? `/api/certificate/${r.pass.token}` : undefined,
     },
   });
 });

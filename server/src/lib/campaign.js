@@ -1,8 +1,8 @@
-import { Campaign } from "../models.js";
+import { Campaign, Registration, Settings } from "../models.js";
 import { readFile } from "./files.js";
-import { passQrPng, siteUrl } from "./pass.js";
-import { Registration } from "../models.js";
-import { isLimitError, mailQuota, sendCampaignEmail } from "./mail.js";
+import { newPassToken, passQrPng, siteUrl } from "./pass.js";
+import { certificateFilename, certificatePdf } from "./certificate.js";
+import { certificateUrl, isLimitError, mailQuota, sendCampaignEmail } from "./mail.js";
 
 // Committee emails composed in the organiser panel, sent one recipient at a time so each person gets
 // their own copy (no shared To:, so nobody sees anyone else's address). Sending goes out in phases
@@ -32,6 +32,8 @@ export function campaignSummary(c, quota) {
     body: c.body,
     status: c.status,
     attachPass: Boolean(c.attachPass),
+    attachCertificate: Boolean(c.attachCertificate),
+    toArrived: Boolean(c.toArrived),
     attachments: c.attachments.map(({ fileId, filename, contentType, size }) => ({ fileId: String(fileId), filename, contentType, size })),
     total: c.recipients.length,
     sent,
@@ -64,6 +66,43 @@ async function passAttachment(person, origin) {
   };
 }
 
+// One participant's certificate of participation, made as their email is built (a PDF per person is too much to
+// keep: 1,600 of them would fill the database). The download link in the email uses the pass token, so a
+// registration without one is given one here. updateOne rather than save(): a registration added from the paper
+// on-spot sheet may have no phone number, which save() would refuse.
+async function certificateFor(person, origin, signatories) {
+  const r = await Registration.findById(person.reg);
+  if (!r) throw new Error("This registration no longer exists.");
+  if (!r.pass?.token) {
+    r.set("pass.token", newPassToken());
+    await Registration.updateOne({ _id: r._id }, { $set: { "pass.token": r.pass.token } });
+  }
+  return {
+    attachment: { filename: certificateFilename(r), content: (await certificatePdf(r, signatories)).toString("base64") },
+    url: certificateUrl(r.pass.token, siteUrl(origin)),
+    name: r.fullName,
+  };
+}
+
+// The email for one person: the shared files, plus their own QR code and certificate when the campaign asks for them.
+export async function emailFor(c, person, shared, signatories) {
+  const mine = [];
+  let cert;
+  if (c.attachCertificate) {
+    cert = await certificateFor(person, c.origin, signatories);
+    mine.push(cert.attachment);
+  }
+  if (c.attachPass) mine.push(await passAttachment(person, c.origin));
+  return {
+    to: person.email,
+    name: cert?.name || person.name || "",
+    subject: c.subject,
+    body: c.body,
+    attachments: [...mine, ...shared],
+    certificateUrl: cert?.url,
+  };
+}
+
 // Reads every attachment out of GridFS once per phase, base64 for Brevo, and reuses it for all
 // recipients: the same bytes go to everyone, so reading them per person would be wasted work.
 async function loadAttachments(c) {
@@ -77,6 +116,8 @@ async function loadAttachments(c) {
 
 // Starts or restarts a campaign. Recipients who already went out are left alone, so pressing send
 // again after a pause or a failure only tries the ones still waiting.
+export { loadAttachments };
+
 export async function queueCampaign(id, origin) {
   const c = await Campaign.findById(id);
   if (!c) return null;
@@ -122,6 +163,7 @@ async function runCampaign(id) {
     }
 
     const attachments = await loadAttachments(c);
+    const signatories = (await Settings.load()).certificate?.signatories;
     for (const person of unsentOf(c)) {
       // Re-read the status each time so Stop takes effect mid-phase rather than at the end.
       const live = await Campaign.findById(id).select("status").lean();
@@ -136,15 +178,9 @@ async function runCampaign(id) {
       }
 
       try {
-        // The shared files go to everybody; the QR code is this one participant's and nobody else's,
-        // so it is made here rather than with the others.
-        const mine = c.attachPass ? await passAttachment(person, c.origin) : null;
-        await sendCampaignEmail({
-          to: person.email,
-          subject: c.subject,
-          body: c.body,
-          attachments: mine ? [mine, ...attachments] : attachments,
-        });
+        // The shared files go to everybody; the QR code and the certificate are this one participant's and
+        // nobody else's, so they are made here rather than with the others.
+        await sendCampaignEmail(await emailFor(c, person, attachments, signatories));
         person.sentAt = new Date();
       } catch (err) {
         if (isLimitError(err.message)) {

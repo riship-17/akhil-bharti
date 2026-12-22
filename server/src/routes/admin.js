@@ -8,9 +8,9 @@ import {
 import { Campaign, DemoRegistration, Payment, Registration, Scanner, Settings, User, newScannerCode } from "../models.js";
 import { cleanUtr, validEmail, validateUtr } from "../../../shared/validate.js";
 import { deleteFile, saveFile, sendFile, uploader } from "../lib/files.js";
-import { campaignSummary, queueCampaign, stopCampaign } from "../lib/campaign.js";
+import { campaignSummary, emailFor, loadAttachments, queueCampaign, stopCampaign } from "../lib/campaign.js";
 import { deskMode, joinNetwork, networkState } from "../lib/network.js";
-import { mailEnabled, mailQuota, notify, sendCertificate, sendPass } from "../lib/mail.js";
+import { mailEnabled, mailQuota, notify, sendCampaignEmail, sendCertificate, sendPass } from "../lib/mail.js";
 import { bulkStatus, ensurePassToken, queueBulk, stopBulk } from "../lib/bulk.js";
 import { certificateFilename, certificatePdf } from "../lib/certificate.js";
 import { newPassToken } from "../lib/pass.js";
@@ -468,7 +468,7 @@ router.get("/certificates", async (req, res) => res.json(await certificateSummar
 
 router.get("/certificates/preview", async (req, res) => {
   const s = await Settings.load();
-  const sample = (await Registration.findOne({ status: "verified" }).sort({ createdAt: 1 })) || {
+  const sample = (await Registration.findOne({ status: "verified", "checkIn.at": { $exists: true } }).sort({ createdAt: 1 })) || {
     regNo: "ABRSM26-0000", fullName: "Participant Name", designation: "assistant_professor", institution: "Name of the College, City",
   };
   res.set({ "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="certificate-preview.pdf"' });
@@ -827,24 +827,31 @@ router.post("/campaigns", async (req, res) => {
   res.status(201).json(campaignSummary(c));
 });
 
+// Everyone who came to the conference and can be emailed: who "Send to everyone who arrived" means.
+const ARRIVED = { "checkIn.at": { $exists: true }, status: "verified", email: { $nin: [null, ""] } };
+
 router.get("/campaigns/:id", async (req, res) => {
   const c = await findCampaign(req, res);
   if (!c) return;
-  res.json({ ...campaignSummary(c, await mailQuota()), recipients: c.recipients, mailEnabled });
+  const [quota, arrivedCount] = await Promise.all([mailQuota(), Registration.countDocuments(ARRIVED)]);
+  res.json({ ...campaignSummary(c, quota), recipients: c.recipients, mailEnabled, arrivedCount });
 });
 
 router.patch("/campaigns/:id", async (req, res) => {
   const c = await findCampaign(req, res);
   if (!c || !editable(c, res)) return;
-  const { subject, body, recipientIds, attachPass } = req.body || {};
+  const { subject, body, recipientIds, attachPass, attachCertificate, toArrived } = req.body || {};
   if (subject !== undefined) c.subject = String(subject).slice(0, 200);
   if (body !== undefined) c.body = String(body).slice(0, 20000);
   if (attachPass !== undefined) c.attachPass = Boolean(attachPass);
-  if (recipientIds !== undefined) {
-    if (!Array.isArray(recipientIds)) return res.status(400).json({ error: "Choose the people to send to." });
-    const ids = [...new Set(recipientIds.filter((id) => mongoose.isValidObjectId(id)).map(String))];
-    const regs = await Registration.find({ _id: { $in: ids }, email: { $nin: [null, ""] } })
+  if (attachCertificate !== undefined) c.attachCertificate = Boolean(attachCertificate);
+  if (toArrived !== undefined) c.toArrived = Boolean(toArrived);
+  if (recipientIds !== undefined || toArrived !== undefined) {
+    if (!c.toArrived && !Array.isArray(recipientIds)) return res.status(400).json({ error: "Choose the people to send to." });
+    const ids = c.toArrived ? [] : [...new Set(recipientIds.filter((id) => mongoose.isValidObjectId(id)).map(String))];
+    const regs = await Registration.find(c.toArrived ? ARRIVED : { _id: { $in: ids }, email: { $nin: [null, ""] } })
       .select("fullName email")
+      .sort({ createdAt: 1 })
       .lean();
     // Anyone already emailed keeps their result, so re-picking the list cannot send them twice.
     const done = new Map(c.recipients.filter((r) => r.sentAt).map((r) => [String(r.reg), r]));
@@ -928,6 +935,44 @@ router.get("/campaigns/:id/recipients.csv", async (req, res) => {
   );
 });
 
+// The certificate download button in an email only works once certificates are released.
+async function releaseCertificates(c) {
+  if (!c.attachCertificate) return;
+  const s = await Settings.load();
+  if (!s.certificate?.releasedAt) {
+    s.set("certificate.releasedAt", new Date());
+    await s.save();
+  }
+}
+
+// One copy of the email, exactly as a participant would get it (their name, their own QR code and certificate),
+// sent to that one participant only. The campaign itself is not touched: nobody is marked as sent.
+router.post("/campaigns/:id/test", async (req, res) => {
+  const c = await findCampaign(req, res);
+  if (!c) return;
+  if (!mailEnabled) return res.status(400).json({ error: NO_MAIL });
+  if (!c.subject.trim() || !c.body.trim()) return res.status(400).json({ error: "Write the subject and the message first." });
+  const term = String(req.body?.to || "").trim();
+  if (!term) return res.status(400).json({ error: "Enter the mobile number, registration number or email to send the test to." });
+  const digits = term.replace(/\D/g, "");
+  const matches = await Registration.find({
+    email: { $nin: [null, ""] },
+    $or: [{ regNo: term.toUpperCase() }, { email: term.toLowerCase() }, ...(digits.length === 10 ? [{ mobile: { $regex: `${digits}$` } }] : [])],
+  }).limit(2);
+  if (!matches.length) return res.status(404).json({ error: `No registration with an email matches "${term}".` });
+  if (matches.length > 1) return res.status(400).json({ error: `More than one registration matches "${term}". Use the registration number.` });
+  const r = matches[0];
+  if (!c.origin) c.origin = originOf(req);
+  await releaseCertificates(c);
+  try {
+    const signatories = (await Settings.load()).certificate?.signatories;
+    await sendCampaignEmail(await emailFor(c, { reg: r._id, email: r.email, name: r.fullName }, await loadAttachments(c), signatories));
+  } catch (err) {
+    return res.status(502).json({ error: `The test did not go out: ${err.message}` });
+  }
+  res.json({ ok: true, to: { regNo: r.regNo, fullName: r.fullName, email: r.email } });
+});
+
 router.post("/campaigns/:id/send", async (req, res) => {
   const c = await findCampaign(req, res);
   if (!c) return;
@@ -936,6 +981,7 @@ router.post("/campaigns/:id/send", async (req, res) => {
   if (!c.body.trim()) return res.status(400).json({ error: "Write the message before sending." });
   if (!c.recipients.length) return res.status(400).json({ error: "Choose at least one participant to send to." });
   if (c.status === "sending") return res.status(400).json({ error: "This email is already going out." });
+  await releaseCertificates(c);
   const updated = await queueCampaign(c._id, originOf(req));
   res.json(campaignSummary(updated, await mailQuota()));
 });

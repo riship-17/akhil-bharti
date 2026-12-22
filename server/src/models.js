@@ -286,6 +286,11 @@ const campaignSchema = new mongoose.Schema(
     // Each recipient gets their own registration QR code attached, generated as the email is built.
     // This is what makes a campaign a mailing of 2,500 different attachments rather than one shared file.
     attachPass: { type: Boolean, default: false },
+    // Each recipient gets their own certificate of participation as a PDF, and a button to download it again.
+    attachCertificate: { type: Boolean, default: false },
+    // Sent to everyone marked as arrived at the conference (with an email address), instead of a hand-picked list.
+    // The list is taken when the email is saved, so it is the same people the panel showed.
+    toArrived: { type: Boolean, default: false },
     // The site address links and QR codes are built from, taken from the request that started the send.
     origin: String,
     status: { type: String, enum: ["draft", "sending", "paused", "sent", "stopped"], default: "draft", index: true },

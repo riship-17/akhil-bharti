@@ -1,11 +1,13 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PDFDocument } from "pdf-lib";
-import { EVENT, designationText } from "../../../shared/constants.js";
+import { EVENT } from "../../../shared/constants.js";
 
 // Certificate of participation: drawn as SVG, rendered by sharp (librsvg + Pango, which shapes names typed in Gujarati
 // correctly) and wrapped in an A4 landscape PDF. Fontconfig must point at the bundled fonts before sharp loads.
-process.env.FONTCONFIG_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../assets/fonts/fonts.conf");
+const ASSETS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../assets");
+process.env.FONTCONFIG_FILE = path.join(ASSETS, "fonts/fonts.conf");
 const { default: sharp } = await import("sharp");
 
 const W = 1754; // A4 landscape at 150 dpi; rendered at 2× for print quality
@@ -25,19 +27,29 @@ const text = (y, size, content, { weight = 400, fill = INK, italic = false, spac
 
 const clip = (s, max) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 
-// "Govt. Arts College, Near Bus Stand, Rajkot 360001" → "Govt. Arts College"
-const institutionName = (s = "") => clip(s.split(/[\n,]/)[0].trim(), 80);
+// The theme of the conference, printed under "participated in".
+export const THEME = "Role of Higher Education Teachers in Viksit Bharat @ 2047";
 
-function signatureBlock(x, { name, role }) {
-  return `<line x1="${x - 170}" y1="1040" x2="${x + 170}" y2="1040" stroke="${INK}" stroke-width="1.5"/>
-    <text x="${x}" y="1078" text-anchor="middle" font-family="${FAMILY}" font-size="26" font-weight="700" fill="${INK}">${esc(name)}</text>
-    <text x="${x}" y="1112" text-anchor="middle" font-family="${FAMILY}" font-size="22" fill="${MUTED}">${esc(role)}</text>`;
+// The coordinator's signature (assets/signature-coordinator.png: ink on a transparent background), drawn above the
+// first signatory's line.
+const SIGNATURE = `data:image/png;base64,${fs.readFileSync(path.join(ASSETS, "signature-coordinator.png")).toString("base64")}`;
+
+// A signatory's role can be two lines ("Coordinator" and their post), typed with a line break or " / " in Settings.
+const roleLines = (role = "") => String(role).split(/\s*(?:\n|\s\/\s)\s*/).filter(Boolean).slice(0, 2);
+
+const LINE_Y = 1000; // the signature line
+
+function signatureBlock(x, { name, role }, signed) {
+  const lines = roleLines(role);
+  return `${signed ? `<image href="${SIGNATURE}" x="${x - 150}" y="${LINE_Y - 150}" width="300" height="152" preserveAspectRatio="xMidYMax meet"/>` : ""}
+    <line x1="${x - 170}" y1="${LINE_Y}" x2="${x + 170}" y2="${LINE_Y}" stroke="${INK}" stroke-width="1.5"/>
+    <text x="${x}" y="${LINE_Y + 36}" text-anchor="middle" font-family="${FAMILY}" font-size="26" font-weight="700" fill="${INK}">${esc(name)}</text>
+    ${lines.map((l, i) => `<text x="${x}" y="${LINE_Y + 70 + i * 30}" text-anchor="middle" font-family="${FAMILY}" font-size="${i ? 21 : 23}" fill="${i ? MUTED : INK}">${esc(l)}</text>`).join("")}`;
 }
 
 export function certificateSvg(r, signatories = []) {
   const name = clip(r.fullName, 60);
   const nameSize = name.length > 40 ? 58 : name.length > 28 ? 68 : 80;
-  const subtitle = [designationText(r), r.department ? clip(r.department, 80) : institutionName(r.institution)].filter(Boolean).join(", ");
   const signs = (signatories.length ? signatories : [{ name: "Organising Committee", role: EVENT.titleEn }]).slice(0, 3);
   const step = W / (signs.length + 1);
 
@@ -47,25 +59,27 @@ export function certificateSvg(r, signatories = []) {
   <rect x="62" y="62" width="${W - 124}" height="${H - 124}" fill="none" stroke="${GOLD}" stroke-width="2.5"/>
   ${[[62, 62], [W - 62, 62], [62, H - 62], [W - 62, H - 62]].map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="9" fill="${GOLD}"/>`).join("")}
 
-  ${text(150, 24, EVENT.motto, { italic: true, fill: MUTED })}
-  ${text(212, 40, EVENT.org, { weight: 700, fill: BRAND })}
-  ${text(258, 26, "Higher Education", { fill: MUTED })}
+  ${text(128, 24, "Education in the interest of the nation, the teacher in the interest of education,", { italic: true, fill: MUTED })}
+  ${text(160, 24, "society in the interest of the teacher", { italic: true, fill: MUTED })}
+  ${text(220, 40, EVENT.org, { weight: 700, fill: BRAND })}
+  ${text(262, 26, "Higher Education", { fill: INK })}
 
-  ${text(372, 64, "Certificate", { weight: 700 })}
-  ${text(430, 34, "OF PARTICIPATION", { fill: GOLD, spacing: 6 })}
-  <line x1="${W / 2 - 160}" y1="462" x2="${W / 2 + 160}" y2="462" stroke="${GOLD}" stroke-width="2"/>
+  ${text(360, 72, "Certificate", { weight: 700 })}
+  ${text(410, 30, "OF PARTICIPATION", { fill: GOLD, spacing: 1 })}
+  <line x1="${W / 2 - 150}" y1="436" x2="${W / 2 + 150}" y2="436" stroke="${GOLD}" stroke-width="2"/>
 
-  ${text(536, 28, "This is to certify that", { italic: true, fill: MUTED })}
-  ${text(626, nameSize, name, { weight: 700, fill: BRAND })}
-  ${subtitle ? text(680, 28, clip(subtitle, 110), { fill: INK }) : ""}
+  ${text(500, 30, "This is to certify that", { italic: true, fill: INK })}
+  ${text(590, nameSize, name, { weight: 700, fill: BRAND })}
 
-  ${text(760, 30, `participated in the ${EVENT.titleEn} of ABRSM Gujarat (Higher Education)`)}
-  ${text(806, 30, `held on ${EVENT.dateEn} at Gujarat University Convention Centre, Ahmedabad.`)}
+  ${text(668, 28, `participated in the ${EVENT.titleEn} of ABRSM Gujarat (Higher Education)`)}
+  ${text(712, 26, "on the theme", { italic: true, fill: INK })}
+  ${text(764, 34, `“${THEME}”`, { weight: 700, fill: BRAND })}
+  ${text(816, 28, `held on ${EVENT.dateEn}, at Gujarat University Convention Centre, Ahmedabad.`)}
 
-  ${signs.map((s, i) => signatureBlock(step * (i + 1), s)).join("")}
+  ${signs.map((s, i) => signatureBlock(step * (i + 1), s, i === 0)).join("")}
 
   <text x="110" y="${H - 96}" font-family="${FAMILY}" font-size="20" fill="${MUTED}">Certificate No: ${esc(r.regNo)}</text>
-  <text x="${W - 110}" y="${H - 96}" text-anchor="end" font-family="${FAMILY}" font-size="20" fill="${MUTED}">${esc(EVENT.dateEn)}</text>
+  <text x="${W - 110}" y="${H - 96}" text-anchor="end" font-family="${FAMILY}" font-size="20" fill="${MUTED}">${esc(EVENT.dateEn.replace(/^\w+,\s*/, ""))}</text>
 </svg>`;
 }
 

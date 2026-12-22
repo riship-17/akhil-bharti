@@ -12,7 +12,8 @@ const JOBS = {
     send: (r, origin) => sendPass(r, origin),
   },
   certificates: {
-    todo: () => Registration.find({ status: "verified", "certificate.emailedAt": { $exists: false } }).sort({ createdAt: 1 }),
+    // Only the people who came, and only those with an address to send to.
+    todo: () => Registration.find({ status: "verified", "checkIn.at": { $exists: true }, email: { $nin: [null, ""] }, "certificate.emailedAt": { $exists: false } }).sort({ createdAt: 1 }),
     send: async (r, origin) => {
       const s = await Settings.load();
       return sendCertificate(r, { origin, signatories: s.certificate?.signatories });

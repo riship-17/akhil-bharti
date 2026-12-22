@@ -82,7 +82,8 @@ router.get("/pass/:token/receipt.pdf", passLimit, async (req, res) => {
 
 router.get("/certificate/:token", passLimit, async (req, res) => {
   const [r, settings] = await Promise.all([findByPass(req.params.token), Settings.load()]);
-  if (!r || r.status !== "verified") return res.status(404).json({ error: "Certificate not found." });
+  // Certificates of participation are for the people who came: their pass was scanned, or the desk marked them arrived.
+  if (!r || r.status !== "verified" || !r.checkIn?.at) return res.status(404).json({ error: "Certificate not found." });
   if (!settings.certificate?.releasedAt) return res.status(404).json({ error: "Certificates will be available after the conference." });
   res.set({
     "Content-Type": "application/pdf",
