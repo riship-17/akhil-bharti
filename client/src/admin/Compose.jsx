@@ -258,6 +258,7 @@ function Editor({ id, call, token, onClose }) {
       await save();
       const d = await call(`${path}/test`, { method: "POST", body: { to: testTo } });
       setMsg(`Test sent to ${d.to.fullName} (${d.to.regNo}) at ${d.to.email}. Nobody else got it.`);
+      setC({ ...c, ...(await call(path)) });
     } catch (err) {
       setMsg(err.message);
     }
@@ -345,6 +346,21 @@ function Editor({ id, call, token, onClose }) {
           )}
           {c.status === "stopped" && <button type="button" className="btn" onClick={() => act("send")}>Carry on sending</button>}
           <RecipientLists c={c} id={id} token={token} />
+        </section>
+      )}
+
+      {c.tests?.length > 0 && (
+        <section className="panel">
+          <h2>Test emails sent</h2>
+          <ul className="recipient-report">
+            {c.tests.map((t) => (
+              <li key={t.email + t.sentAt}>
+                {t.name} <span className="muted">· {t.regNo} · {t.email} · {at(t.sentAt)}</span>
+                {t.error && <> — <span className="bad">failed: {t.error}</span></>}
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">Test copies only. These people are not counted as sent below, so they still get the real email.</p>
         </section>
       )}
 

@@ -34,6 +34,7 @@ export function campaignSummary(c, quota) {
     attachPass: Boolean(c.attachPass),
     attachCertificate: Boolean(c.attachCertificate),
     toArrived: Boolean(c.toArrived),
+    tests: c.tests || [],
     attachments: c.attachments.map(({ fileId, filename, contentType, size }) => ({ fileId: String(fileId), filename, contentType, size })),
     total: c.recipients.length,
     sent,

@@ -291,6 +291,8 @@ const campaignSchema = new mongoose.Schema(
     // Sent to everyone marked as arrived at the conference (with an email address), instead of a hand-picked list.
     // The list is taken when the email is saved, so it is the same people the panel showed.
     toArrived: { type: Boolean, default: false },
+    // Test copies sent to one person each ("Test only"), kept so the panel shows who got a test and when.
+    tests: [{ _id: false, regNo: String, name: String, email: String, sentAt: Date, error: String }],
     // The site address links and QR codes are built from, taken from the request that started the send.
     origin: String,
     status: { type: String, enum: ["draft", "sending", "paused", "sent", "stopped"], default: "draft", index: true },

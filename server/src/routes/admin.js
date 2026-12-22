@@ -964,12 +964,16 @@ router.post("/campaigns/:id/test", async (req, res) => {
   const r = matches[0];
   if (!c.origin) c.origin = originOf(req);
   await releaseCertificates(c);
+  const entry = { regNo: r.regNo, name: r.fullName, email: r.email, sentAt: new Date() };
   try {
     const signatories = (await Settings.load()).certificate?.signatories;
     await sendCampaignEmail(await emailFor(c, { reg: r._id, email: r.email, name: r.fullName }, await loadAttachments(c), signatories));
   } catch (err) {
-    return res.status(502).json({ error: `The test did not go out: ${err.message}` });
+    entry.error = err.message.slice(0, 300);
   }
+  // Recorded either way, so the panel shows the attempt. $push rather than save(): a send may be running.
+  await Campaign.updateOne({ _id: c._id }, { $push: { tests: entry }, ...(c.isModified("origin") ? { $set: { origin: c.origin } } : {}) });
+  if (entry.error) return res.status(502).json({ error: `The test did not go out: ${entry.error}` });
   res.json({ ok: true, to: { regNo: r.regNo, fullName: r.fullName, email: r.email } });
 });
 
